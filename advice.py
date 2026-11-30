@@ -6,6 +6,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from statistics import median
 from flask import Blueprint, jsonify, request
 from analytics_bridge import HISTORY_RANGES, clean_readings, heart_readings
 
@@ -34,6 +35,7 @@ LLM_TIMEOUT = int(os.environ.get("LLM_TIMEOUT", "180"))
 
 WEIGHTS = {"heart rate": 38.75, "journal entries": 33.75,
            "facial-expression labels": 17.5}
+MINUTE_MIN_SAMPLES = 30
 
 DISCLAIMER = (
     "These are descriptive observations about the selected data, not health advice, "
@@ -99,9 +101,24 @@ def compute_facts(p):
     readings = readings[:20000]
 
     usable, report = clean_readings(heart_readings(readings))
-    hr = sorted((reading["measured_ts"], reading["heart_bpm"]) for reading in usable)
+    minute_values = {}
+    for reading in usable:
+        measured_ts = _num(reading.get("measured_ts"))
+        heart_bpm = _num(reading.get("heart_bpm"))
+        if measured_ts is None or heart_bpm is None:
+            continue
+        minute = int(measured_ts // 60) * 60
+        minute_values.setdefault(minute, []).append(heart_bpm)
+
+    hr = sorted(
+        (minute + 30, median(values))
+        for minute, values in minute_values.items()
+        if len(values) >= MINUTE_MIN_SAMPLES
+    )
     facts["heart_rate"] = {
-        "samples": len(hr),
+        "values": "median bpm per minute",
+        "minutes": len(hr),
+        "samples": len(usable),
         "discarded_invalid": report["removed"],
         "buffered_samples": sum(1 for reading in usable if reading.get("buffered")),
         "removed_why": report["removed_why"],
@@ -250,7 +267,7 @@ def _llm_facts(facts):
     out = {}
     for k, v in facts.items():
         if k == "heart_rate":
-            if v.get("samples", 0) == 0:
+            if v.get("minutes", 0) == 0:
                 continue
             v = {
                 key: value
@@ -263,7 +280,7 @@ def _llm_facts(facts):
 
 def priority_line(facts):
     have = {
-        "heart rate": facts["heart_rate"]["samples"] >= 5,
+        "heart rate": facts["heart_rate"]["minutes"] >= 1,
         "journal entries": "journal_entries" in facts,
         "facial-expression labels": "facial_expression_labels" in facts,
     }
@@ -298,14 +315,19 @@ def ask_llm(facts, flags):
 def rule_patterns(facts):
     patterns = []
     heart = facts["heart_rate"]
-    if heart["samples"] >= 5:
-        patterns.append({
-            "title": "Heart-rate readings",
-            "observation": (
-                f"{heart['samples']} usable readings ranged from {heart['min']} to {heart['max']} bpm; "
-                f"their average was {heart['mean']} bpm."
-            ),
-        })
+    if heart["minutes"] >= 1:
+        if "mean" in heart:
+            observation = (
+                f"{heart['minutes']} complete minutes of data, summarized using one median per minute, "
+                f"ranged from {heart['min']} to {heart['max']} bpm; the average of those minute medians "
+                f"was {heart['mean']} bpm."
+            )
+        else:
+            observation = (
+                f"{heart['minutes']} complete minute(s) of heart-rate data were summarized using "
+                "one median per minute."
+            )
+        patterns.append({"title": "Heart-rate readings", "observation": observation})
     change = heart.get("resting_change_pct")
     if change is not None:
         direction = "increased" if change >= 0 else "decreased"
@@ -405,7 +427,7 @@ def generate(p):
             "duration_seconds": round(time.time() - started, 1)
         }, 200
 
-    has_data = (facts["heart_rate"]["samples"] >= 5
+    has_data = (facts["heart_rate"]["minutes"] >= 1
                 or "facial_expression_labels" in facts or "journal_entries" in facts)
     if not has_data:
         return {"status": "error", "message": "Not enough data in this period to describe patterns yet."}, 422
