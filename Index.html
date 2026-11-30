@@ -1517,8 +1517,27 @@ const HR = {
     impossible: ["Impossible value", "below 30 or above 220 bpm"],
     duplicate: ["Sent twice", "same reading number and bracelet time as an earlier one"],
     stuck: ["Sensor stuck", "exactly the same value 30 times in a row or more"]
+  },
+  flagNames: {
+    0x01: "Bluetooth error", 0x02: "sensor error", 0x04: "buffer full",
+    0x08: "low battery", 0x10: "poor wrist contact", 0x20: "sent from buffer",
+    0x40: "simulation", 0x80: "charging"
   }
 };
+
+function describeFlags(flags) {
+  const value = Number(flags);
+  if (!Number.isFinite(value)) return "unknown";
+  const names = Object.entries(HR.flagNames)
+    .filter(([bit]) => value & Number(bit)).map(([, name]) => name);
+  return `0x${value.toString(16).padStart(2, "0")} ${names.join(", ")}`;
+}
+
+function describeReasons(why) {
+  return Object.entries(why || {})
+    .map(([key, count]) => `${count} ${(HR.reasons[key] || [key])[0].toLowerCase()}`)
+    .join(", ");
+}
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 function svgEl(name, attributes = {}) {
@@ -1582,10 +1601,22 @@ function renderHeartMeta(data) {
 
 // ---------- 2. the four numbers ----------
 function renderHeartTiles(s) {
+  const hasMinuteMedian = Object.prototype.hasOwnProperty.call(s, "minutes_with_value")
+    || Object.prototype.hasOwnProperty.call(s, "latest_minute")
+    || Object.prototype.hasOwnProperty.call(s, "minute_average");
+  const has = hasMinuteMedian
+    ? Number(s.minutes_with_value) > 0 || s.latest_minute != null
+    : s.enough_data;
   const tiles = [
-    ["Latest", s.enough_data ? `${Math.round(s.latest)}` : "–", "bpm"],
-    ["Average", s.enough_data ? `${s.average}` : "–", "bpm"],
-    ["Lowest – highest", s.enough_data ? `${Math.round(s.min)} – ${Math.round(s.max)}` : "–", "bpm"],
+    hasMinuteMedian
+      ? ["Latest minute", has ? `${Math.round(s.latest_minute)}` : "–", has ? "bpm, median" : "needs 30 readings"]
+      : ["Latest", s.enough_data ? `${Math.round(s.latest)}` : "–", "bpm"],
+    hasMinuteMedian
+      ? ["Average", has ? `${Math.round(s.minute_average)}` : "–", "bpm, per minute"]
+      : ["Average", s.enough_data ? `${s.average}` : "–", "bpm"],
+    hasMinuteMedian
+      ? ["Lowest – highest", has ? `${Math.round(s.minute_min)} – ${Math.round(s.minute_max)}` : "–", "bpm, per minute"]
+      : ["Lowest – highest", s.enough_data ? `${Math.round(s.min)} – ${Math.round(s.max)}` : "–", "bpm"],
     ["Readings used", `${s.used}`, `of ${s.used + s.removed + s.lost} expected`]
   ];
   document.getElementById("hr-tiles").replaceChildren(...tiles.map(([label, value, unit]) => {
@@ -1616,17 +1647,32 @@ function renderHeartLine(data) {
   svg.setAttribute("height", height);
 
   const perReading = data.minutes <= 15;
+  const perMinute = Array.isArray(data.per_minute) ? data.per_minute : [];
+  const medianPerMinute = perMinute.some(mm =>
+    Object.prototype.hasOwnProperty.call(mm, "median"));
   document.getElementById("hr-chart-title").textContent = perReading
-    ? "HEART RATE OVER TIME · EVERY READING THAT PASSED THE CHECKS"
-    : "HEART RATE OVER TIME · AVERAGE PER MINUTE, SHADED: LOWEST TO HIGHEST";
+    ? medianPerMinute
+      ? "HEART RATE OVER TIME · LINE: MEDIAN PER MINUTE, DOTS: SINGLE READINGS"
+      : "HEART RATE OVER TIME · EVERY READING THAT PASSED THE CHECKS"
+    : medianPerMinute
+      ? "HEART RATE OVER TIME · MEDIAN PER MINUTE, SHADED: MIDDLE HALF OF READINGS"
+      : "HEART RATE OVER TIME · AVERAGE PER MINUTE, SHADED: LOWEST TO HIGHEST";
   renderHeartLegend(perReading);
   if (data.end === null) return;
 
-  // Points to draw: each usable reading (15 min) or each minute (1 h, 24 h)
-  const points = perReading
+  const points = medianPerMinute
+    ? perMinute.filter(mm => mm.median != null)
+        .map(mm => ({
+          t: mm.minute + 30, v: mm.median,
+          lo: mm.p25 ?? mm.min, hi: mm.p75 ?? mm.max, mm
+        }))
+    : perReading
+      ? data.readings.filter(r => r.check === "usable").map(r => ({ t: r.t, v: r.bpm }))
+      : perMinute.filter(mm => mm.average !== null)
+          .map(mm => ({ t: mm.minute + 30, v: mm.average, lo: mm.min, hi: mm.max, mm }));
+  const dots = medianPerMinute && perReading
     ? data.readings.filter(r => r.check === "usable").map(r => ({ t: r.t, v: r.bpm }))
-    : data.per_minute.filter(m => m.average !== null)
-        .map(m => ({ t: m.minute + 30, v: m.average, lo: m.min, hi: m.max, m }));
+    : [];
 
   const m = { left: 40, right: 56, top: 26, bottom: 64 };
   const plotBottom = height - m.bottom;
@@ -1634,7 +1680,7 @@ function renderHeartLine(data) {
   const x = t => m.left + (t - x0) / (x1 - x0) * (width - m.left - m.right);
 
   // y axis: rounded to steps of 20 bpm around the data
-  const values = points.flatMap(p => [p.lo ?? p.v, p.hi ?? p.v]);
+  const values = points.flatMap(p => [p.lo ?? p.v, p.hi ?? p.v]).concat(dots.map(d => d.v));
   let lo = values.length ? Math.floor((Math.min(...values) - 5) / 20) * 20 : 40;
   let hi = values.length ? Math.ceil((Math.max(...values) + 5) / 20) * 20 : 120;
   lo = Math.max(0, lo);
@@ -1662,20 +1708,38 @@ function renderHeartLine(data) {
     svg.append(label);
   }
 
-  // Split the line where there is no data, so gaps stay visible
-  const maxGap = perReading ? 5 : 90;
+  for (const d of dots) {
+    if (d.t < x0 || d.t > x1) continue;
+    svg.append(svgEl("circle", {
+      cx: x(d.t), cy: y(d.v), r: 1.8, fill: HR.colors.line, opacity: 0.35
+    }));
+  }
+
+  const maxGap = perReading && !medianPerMinute ? 5 : 90;
   const segments = [];
   points.forEach((p, i) => {
     if (i === 0 || p.t - points[i - 1].t > maxGap) segments.push([]);
     segments[segments.length - 1].push(p);
   });
   for (const seg of segments) {
-    if (!perReading) {   // lowest-to-highest band, a light wash behind the line
+    if (!perReading || medianPerMinute) {
       const band = seg.map(p => `${x(p.t)},${y(p.hi)}`)
         .concat(seg.slice().reverse().map(p => `${x(p.t)},${y(p.lo)}`));
-      svg.append(svgEl("polygon", { points: band.join(" "), fill: HR.colors.line, opacity: 0.12 }));
+      if (seg.some(p => p.lo !== undefined && p.hi !== undefined)) {
+        svg.append(svgEl("polygon", { points: band.join(" "), fill: HR.colors.line, opacity: 0.12 }));
+      }
     }
-    if (seg.length === 1) {
+    if (medianPerMinute && perReading) {
+      const clampX = t => x(Math.max(x0, Math.min(x1, t)));
+      const steps = seg.flatMap(p => [
+        `${clampX(p.t - 30)},${y(p.v)}`,
+        `${clampX(p.t + 30)},${y(p.v)}`
+      ]);
+      svg.append(svgEl("polyline", {
+        points: steps.join(" "), fill: "none", stroke: HR.colors.line,
+        "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round"
+      }));
+    } else if (seg.length === 1) {
       svg.append(svgEl("circle", { cx: x(seg[0].t), cy: y(seg[0].v), r: 2.5, fill: HR.colors.line }));
     } else {
       svg.append(svgEl("polyline", {
@@ -1687,7 +1751,10 @@ function renderHeartLine(data) {
 
   // The latest value: a dot with its number at the end of the line
   if (points.length) {
-    const last = points[points.length - 1];
+    const last = { ...points[points.length - 1] };
+    if (medianPerMinute && perReading) {
+      last.t = Math.max(x0, Math.min(x1, last.t + 30));
+    }
     svg.append(svgEl("circle", { cx: x(last.t), cy: y(last.v), r: 5, fill: HR.colors.line,
                                  stroke: "#171e18", "stroke-width": 2 }));
     const label = svgEl("text", { x: x(last.t) + 9, y: y(last.v) + 4, fill: "#f1f7f0", "font-size": 12, "font-weight": 600 });
@@ -1750,16 +1817,35 @@ function renderHeartLine(data) {
       if (ok) value = target.r.bpm;
       lines.push([ok ? `${Math.round(target.r.bpm)} bpm` : `${target.r.bpm ?? "?"} bpm — left out`, true]);
       lines.push([ok ? "Used" : (HR.reasons[target.r.check] || [target.r.check])[0], false]);
+      if (target.r.flags) lines.push([`Bracelet flags: ${describeFlags(target.r.flags)}`, false]);
+      if (target.r.late) lines.push(["Arrived late: time estimated from bracelet uptime", false]);
+      const own = perMinute.find(mm => mm.minute === Math.floor(target.t / 60) * 60);
+      if (own && own.median !== null && own.median !== undefined) {
+        lines.push([`Median of this minute: ${own.median} bpm`, false]);
+      }
       lines.push([clockTime(target.t, true), false]);
     } else {
       const mm = target.mm;
-      value = mm.average;
-      lines.push([mm.average === null ? "No usable readings" : `${mm.average} bpm average`, true]);
-      if (mm.average !== null) lines.push([`lowest ${mm.min}, highest ${mm.max}`, false]);
+      const hasMedian = Object.prototype.hasOwnProperty.call(mm, "median");
+      value = hasMedian ? mm.median : mm.average;
+      lines.push([
+        value === null
+          ? hasMedian ? `No value (${mm.used} of 30 readings needed)` : "No usable readings"
+          : `${value} bpm ${hasMedian ? "median" : "average"}`,
+        true
+      ]);
+      if (value !== null) {
+        lines.push([hasMedian
+          ? `middle half ${mm.p25}–${mm.p75} (all: ${mm.min}–${mm.max})`
+          : `lowest ${mm.min}, highest ${mm.max}`, false]);
+      }
       lines.push([`${mm.used} used, ${mm.removed} left out`, false]);
+      if (mm.removed > 0 && mm.removed_why) {
+        lines.push([`Left out: ${describeReasons(mm.removed_why)}`, false]);
+      }
       lines.push([`${clockTime(mm.minute)}–${clockTime(mm.minute + 60)}`, false]);
     }
-    if (value !== null) {
+    if (value != null) {
       dot.setAttribute("cx", px); dot.setAttribute("cy", y(value)); dot.setAttribute("visibility", "visible");
     } else {
       dot.setAttribute("visibility", "hidden");
@@ -1771,7 +1857,7 @@ function renderHeartLine(data) {
     }));
     const scale = svg.clientWidth / width;
     tooltip.style.left = `${Math.min(Math.max(px * scale, 90), svg.clientWidth - 90)}px`;
-    tooltip.style.top = `${(value !== null ? y(value) : m.top + 40) * scale - 10}px`;
+    tooltip.style.top = `${(value != null ? y(value) : m.top + 40) * scale - 10}px`;
     tooltip.style.display = "block";
   };
   const hide = () => {
@@ -1879,9 +1965,13 @@ function renderHeartChecks(s) {
 function renderHeartTable(data) {
   const body = document.getElementById("hr-table-body");
   const cell = text => { const td = document.createElement("td"); td.textContent = text; return td; };
+  const medianPerMinute = data.per_minute.some(mm =>
+    Object.prototype.hasOwnProperty.call(mm, "median"));
+  const heading = document.querySelector("#hr-details thead th:nth-child(2)");
+  if (heading) heading.textContent = medianPerMinute ? "Median" : "Average";
   body.replaceChildren(...data.per_minute.slice().reverse().map(mm => {
     const tr = document.createElement("tr");
-    tr.append(cell(clockTime(mm.minute)), cell(mm.average ?? "–"), cell(mm.min ?? "–"),
+    tr.append(cell(clockTime(mm.minute)), cell((medianPerMinute ? mm.median : mm.average) ?? "–"), cell(mm.min ?? "–"),
               cell(mm.max ?? "–"), cell(mm.used), cell(mm.removed));
     return tr;
   }));
