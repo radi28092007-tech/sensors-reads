@@ -1,18 +1,13 @@
-"""
-MoodPulse heart-rate checks and summary.
-
-The analytics module decides which bracelet readings are usable and turns
-them into summaries and per-minute results.
-"""
-
 import struct
 from collections import Counter
 from itertools import groupby
+from statistics import median
 
 MIN_BPM = 30
 MAX_BPM = 220
 STUCK_AFTER = 30
 LATE_AFTER = 5
+MINUTE_MIN_READINGS = 30   # usable readings a minute needs to get a value
 
 PACKET_FORMAT = "<HIIBIllBB"
 PACKET_FIELDS = (
@@ -252,36 +247,55 @@ def summarise_heart_rate(items):
     return _summarise_checked(checked, lost)
 
 
-def _averages_from_checked(checked):
+def _minutes_from_checked(checked):
+    """Group checked readings per minute of measurement time and take the median."""
     minutes = {}
     for reading in checked:
         if reading.get("measured_ts") is None:
             continue
         minute = int(reading["measured_ts"] // 60) * 60
-        row = minutes.setdefault(minute, {"values": [], "removed": 0})
+        row = minutes.setdefault(minute, {"values": [], "removed": Counter()})
         if reading["check"] == "usable":
             row["values"].append(reading["heart_bpm"])
         else:
-            row["removed"] += 1
+            row["removed"][reading["check"]] += 1
 
     result = []
     for minute in sorted(minutes):
-        values = minutes[minute]["values"]
+        values = sorted(minutes[minute]["values"])
+        enough = len(values) >= MINUTE_MIN_READINGS
         result.append({
             "minute": minute,
-            "average": round(sum(values) / len(values), 1) if values else None,
-            "min": min(values) if values else None,
-            "max": max(values) if values else None,
+            "median": round(median(values), 1) if enough else None,
+            "min": values[0] if enough else None,
+            "max": values[-1] if enough else None,
+            "p25": values[int(len(values) * 0.25)] if enough else None,
+            "p75": values[int(len(values) * 0.75) - 1] if enough else None,
             "used": len(values),
-            "removed": minutes[minute]["removed"],
+            "removed": sum(minutes[minute]["removed"].values()),
+            "removed_why": dict(minutes[minute]["removed"]),
         })
     return result
 
 
-def averages_per_minute(items):
-    """Summarise usable readings per minute of their estimated measurement time."""
+def minute_medians(items):
+    """Return one median per minute, or None when a minute has too few readings."""
     checked, _ = check_readings(items)
-    return _averages_from_checked(checked)
+    return _minutes_from_checked(checked)
+
+
+def _minute_summary(per_minute):
+    """Summarize minute medians for the Insights tiles."""
+    values = [row["median"] for row in per_minute if row["median"] is not None]
+    if not values:
+        return {"minutes_with_value": 0}
+    return {
+        "minutes_with_value": len(values),
+        "latest_minute": values[-1],
+        "minute_average": round(sum(values) / len(values), 1),
+        "minute_min": min(values),
+        "minute_max": max(values),
+    }
 
 
 def heart_rate_history(items, minutes=15):
@@ -297,7 +311,7 @@ def heart_rate_history(items, minutes=15):
             "minutes": minutes,
             "start": None,
             "end": None,
-            "summary": _summarise_checked([], 0),
+            "summary": {**_summarise_checked([], 0), **_minute_summary([])},
             "per_minute": [],
             "readings": [],
         }
@@ -312,12 +326,16 @@ def heart_rate_history(items, minutes=15):
     ]
     window_checked, lost = check_readings(window)
 
+    per_minute = _minutes_from_checked(window_checked)
     history = {
         "minutes": minutes,
         "start": start,
         "end": end,
-        "summary": _summarise_checked(window_checked, lost),
-        "per_minute": _averages_from_checked(window_checked),
+        "summary": {
+            **_summarise_checked(window_checked, lost),
+            **_minute_summary(per_minute),
+        },
+        "per_minute": per_minute,
         "readings": [],
     }
     if minutes <= 60:
@@ -326,6 +344,8 @@ def heart_rate_history(items, minutes=15):
                 "t": round(reading["measured_ts"], 3),
                 "bpm": reading.get("heart_bpm"),
                 "check": reading["check"],
+                "flags": reading.get("flags") or 0,
+                "late": bool(reading.get("late")),
             }
             for reading in window_checked
             if reading.get("measured_ts") is not None
