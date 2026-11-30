@@ -86,6 +86,7 @@
 
         let latest = null;
         let latestReadings = [];
+        let latestHeart = null;
         let latestJournal = [];
         let latestSafetyJournal = [];
         let selectedMinutes = validPeriods.includes(requestedMinutes)
@@ -121,6 +122,7 @@
             );
             latest = null;
             latestReadings = [];
+            latestHeart = null;
             latestJournal = [];
             latestSafetyJournal = [];
             dataBox.textContent = `Loading data from the last ${periodLabel(minutes)}...`;
@@ -156,13 +158,19 @@
 
         function dominantOf(d) {
             if (d.dominant_label) return d.dominant_label;
+            if (d.dominant_emotion) return d.dominant_emotion;
             return Object.entries(d.summary).sort((a, b) => b[1] - a[1])[0][0];
         }
 
         function renderData(d) {
             dataBox.replaceChildren();
             const emotionCount = d ? d.total_records : 0;
-            if (emotionCount === 0 && latestReadings.length === 0 && latestJournal.length === 0) {
+            if (
+                emotionCount === 0
+                && latestReadings.length === 0
+                && latestJournal.length === 0
+                && !(latestHeart && Number(latestHeart.minutes_with_value) > 0)
+            ) {
                 dataBox.textContent = `No data in the last ${periodLabel(selectedMinutes)}. Choose a wider period or start a session.`;
                 return;
             }
@@ -186,7 +194,30 @@
             line('Heart-rate readings:', String(heartRates.length));
             const bufferedHeartRates = heartRates.filter(r => r.buffered === true).length;
             if (bufferedHeartRates) line('Likely buffered readings (uptime estimate):', String(bufferedHeartRates));
-            if (heartRates.length) line('Latest heart rate:', `${heartRates[heartRates.length - 1].value} bpm`);
+            if (
+                latestHeart
+                && Number(latestHeart.minutes_with_value) > 0
+                && Number.isFinite(Number(latestHeart.latest_minute))
+            ) {
+                line('Latest full-minute median heart rate:', `${Math.round(Number(latestHeart.latest_minute))} bpm`);
+                line('Minutes with values in the last 24 hours:', String(latestHeart.minutes_with_value));
+            } else if (heartRates.length) {
+                line('Latest heart rate:', `${heartRates[heartRates.length - 1].value} bpm`);
+            }
+        }
+
+        async function loadHeartSummary() {
+            try {
+                const response = await fetch('/api/heart-summary');
+                const data = await response.json();
+                if (!response.ok || data.status !== 'success') {
+                    throw new Error(data.message || 'Could not load the heart-rate summary.');
+                }
+                return data.summary || null;
+            } catch (error) {
+                console.error('Heart-rate summary unavailable:', error);
+                return null;
+            }
         }
 
         async function loadJournalEntries(minutes) {
@@ -270,10 +301,14 @@
                 if (!emotionResponse.ok || !sensorResponse.ok) {
                     throw new Error(d.message || sensors.message || 'Could not load your data.');
                 }
-                const journal = await loadJournalEntries(minutes);
+                const [journal, heartSummary] = await Promise.all([
+                    loadJournalEntries(minutes),
+                    loadHeartSummary()
+                ]);
                 if (requestVersion !== loadVersion) return;
                 latest = d.status === 'success' ? d : null;
                 latestReadings = sensors.status === 'success' ? sensors.readings || [] : [];
+                latestHeart = heartSummary;
                 latestJournal = journal.selected;
                 latestSafetyJournal = journal.safety;
                 renderJournalEntries();
