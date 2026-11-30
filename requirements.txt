@@ -8,3 +8,4 @@ opencv-python
 deepface
 tf-keras
 gunicorn
+cryptography
