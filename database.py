@@ -3,6 +3,13 @@ import threading
 import time
 from urllib.parse import quote
 
+from encryption import (
+    LegacyPlaintextJournal,
+    decrypt_journal,
+    encrypt_journal,
+    is_encrypted_journal,
+)
+
 try:
     import psycopg
     from psycopg.rows import dict_row
@@ -96,6 +103,8 @@ CREATE INDEX IF NOT EXISTS readings_by_user_device_time ON readings (user_id, de
 
 _key_vault_lock = threading.Lock()
 _key_vault_cache = {}
+_journal_migration_lock = threading.Lock()
+_journal_migrated_users = set()
 
 
 # ---------------------------------------------------------------------------
@@ -127,10 +136,10 @@ def _read_env_file():
 def key_vault_secret(secret_name=None):
     """Return a cached Key Vault secret using the configured Azure identity."""
     _read_env_file()
-    direct_secret = os.environ.get("FLASK_SECRET_KEY")
-    if direct_secret:
-        return direct_secret
     if secret_name is None:
+        direct_secret = os.environ.get("FLASK_SECRET_KEY")
+        if direct_secret:
+            return direct_secret
         secret_name = os.environ.get(
             "FLASK_SECRET_KEY_SECRET_NAME",
             "moodpulse-session-signing-key",
@@ -257,42 +266,96 @@ def user_by_id(user_id):
 
 
 def journal_entries(user_id, limit=300):
-    """Return one account's journal entries, newest first."""
-    if storage() == "memory":
-        with _memory_journal_lock:
-            rows = [
-                dict(row) for row in _memory_journal_entries
-                if row["user_id"] == user_id
-            ]
-        rows.sort(key=lambda row: (row["created_at"], row["id"]), reverse=True)
-        return rows[:limit]
-    with connect() as db:
-        rows = db.execute(
-            "SELECT id, content, created_at, updated_at"
-            " FROM public.journal_entries WHERE user_id = %s"
-            " ORDER BY created_at DESC, id DESC LIMIT %s",
-            (user_id, limit),
-        ).fetchall()
-    return [
-        {
-            "id": row["id"],
-            "content": row["content"],
-            "created_at": row["created_at"].isoformat(),
-            "updated_at": row["updated_at"].isoformat(),
-        }
-        for row in rows
-    ]
+    """Return decrypted journal entries, migrating old rows to encrypted storage."""
+    with _journal_migration_lock:
+        migrate_all = user_id not in _journal_migrated_users
+        if storage() == "memory":
+            with _memory_journal_lock:
+                rows = [
+                    dict(row) for row in _memory_journal_entries
+                    if row["user_id"] == user_id
+                ]
+            rows.sort(key=lambda row: (row["created_at"], row["id"]), reverse=True)
+            if not migrate_all:
+                rows = rows[:limit]
+
+            migrated = 0
+            for row in rows:
+                stored_content = row["content"]
+                try:
+                    row["content"] = decrypt_journal(stored_content, user_id)
+                except LegacyPlaintextJournal:
+                    row["content"] = stored_content
+
+                if not is_encrypted_journal(stored_content):
+                    encrypted_content = encrypt_journal(row["content"], user_id)
+                    with _memory_journal_lock:
+                        for stored_row in _memory_journal_entries:
+                            if (
+                                stored_row["id"] == row["id"]
+                                and stored_row["user_id"] == user_id
+                                and stored_row["content"] == stored_content
+                            ):
+                                stored_row["content"] = encrypted_content
+                                migrated += 1
+                                break
+            if migrate_all:
+                _journal_migrated_users.add(user_id)
+            if migrated:
+                print(f"Migrated {migrated} legacy journal entries to encrypted storage.", flush=True)
+            return rows[:limit]
+
+        with connect() as db:
+            limit_clause = "" if migrate_all else " LIMIT %s"
+            params = (user_id,) if migrate_all else (user_id, limit)
+            rows = db.execute(
+                "SELECT id, content, created_at, updated_at"
+                " FROM public.journal_entries WHERE user_id = %s"
+                " ORDER BY created_at DESC, id DESC" + limit_clause,
+                params,
+            ).fetchall()
+            entries = []
+            migrated = 0
+            for row in rows:
+                stored_content = row["content"]
+                try:
+                    content = decrypt_journal(stored_content, user_id)
+                except LegacyPlaintextJournal:
+                    content = stored_content
+
+                if not is_encrypted_journal(stored_content):
+                    encrypted_content = encrypt_journal(content, user_id)
+                    db.execute(
+                        "UPDATE public.journal_entries SET content = %s"
+                        " WHERE id = %s AND user_id = %s",
+                        (encrypted_content, row["id"], user_id),
+                    )
+                    migrated += 1
+
+                if len(entries) < limit:
+                    entries.append({
+                        "id": row["id"],
+                        "content": content,
+                        "created_at": row["created_at"].isoformat(),
+                        "updated_at": row["updated_at"].isoformat(),
+                    })
+        if migrate_all:
+            _journal_migrated_users.add(user_id)
+        if migrated:
+            print(f"Migrated {migrated} legacy journal entries to encrypted storage.", flush=True)
+        return entries
 
 
 def create_journal_entry(user_id, content):
-    """Create a journal entry for one account."""
+    """Encrypt and create a journal entry for one account."""
+    encrypted_content = encrypt_journal(content, user_id)
     if storage() == "memory":
         with _memory_journal_lock:
             global _memory_journal_next_id
             row = {
                 "id": _memory_journal_next_id,
                 "user_id": user_id,
-                "content": content,
+                "content": encrypted_content,
                 "created_at": time.time(),
                 "updated_at": time.time(),
             }
@@ -300,7 +363,7 @@ def create_journal_entry(user_id, content):
             _memory_journal_entries.append(row)
         return {
             "id": row["id"],
-            "content": row["content"],
+            "content": content,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -309,11 +372,11 @@ def create_journal_entry(user_id, content):
             "INSERT INTO public.journal_entries (user_id, content)"
             " VALUES (%s, %s)"
             " RETURNING id, content, created_at, updated_at",
-            (user_id, content),
+            (user_id, encrypted_content),
         ).fetchone()
     return {
         "id": row["id"],
-        "content": row["content"],
+        "content": content,
         "created_at": row["created_at"].isoformat(),
         "updated_at": row["updated_at"].isoformat(),
     }
