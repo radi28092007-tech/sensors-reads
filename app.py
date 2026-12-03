@@ -17,7 +17,21 @@ import database
 import cv2
 import numpy as np
 from flask import Flask, request, jsonify, send_file, redirect, g, session
-from analytics_bridge import HISTORY_RANGES, latest_bracelet_history
+from analytics_bridge import (
+    HISTORY_RANGES,
+    bracelet_history_between,
+    check_period,
+    check_trend_request,
+    heart_trends,
+    latest_bracelet_history,
+)
+
+
+def chosen_period():
+    """Return a validated query period, or None when none was requested."""
+    if "start" not in request.args and "end" not in request.args:
+        return None
+    return check_period(request.args.get("start"), request.args.get("end"))
 
 DeepFace = None
 
@@ -512,6 +526,13 @@ def sensor_readings_route():
         return error
 
     if request.method == "GET":
+        try:
+            period = chosen_period()
+        except ValueError as e:
+            return jsonify({"status": "error", "message": str(e)}), 400
+        if period:
+            readings = database.heart_readings_between(g.user_id, *period)
+            return jsonify({"status": "success", "readings": readings})
         raw_minutes = request.args.get("minutes")
         if raw_minutes is None:
             hours = 24
@@ -618,6 +639,16 @@ def heart_history_route():
     error = database_unavailable()
     if error:
         return error
+    try:
+        period = chosen_period()
+    except ValueError as e:
+        return jsonify({"status": "error", "message": str(e)}), 400
+    if period:
+        return jsonify({
+            "status": "success",
+            "chosen_period": True,
+            **bracelet_history_between(g.user_id, *period),
+        })
     raw_minutes = request.args.get("minutes")
     try:
         minutes = int(raw_minutes) if raw_minutes is not None else 15
@@ -634,6 +665,26 @@ def heart_history_route():
     return jsonify({
         "status": "success",
         **latest_bracelet_history(g.user_id, minutes),
+    })
+
+
+@app.route("/api/heart-trends", methods=["GET"])
+def heart_trends_route():
+    """Return daily/weekly heart-rate summaries for the signed-in user."""
+    error = database_unavailable()
+    if error:
+        return error
+    try:
+        unit, last_day, count = check_trend_request(
+            request.args.get("unit", "day"),
+            request.args.get("end"),
+            request.args.get("count", 7),
+        )
+    except ValueError as e:
+        return jsonify({"status": "error", "message": str(e)}), 400
+    return jsonify({
+        "status": "success",
+        **heart_trends(g.user_id, unit, last_day, count),
     })
 
 
@@ -716,8 +767,15 @@ def analyze_emotion():
 
 @app.route("/emotion-summary", methods=["GET"])
 def get_summary():
+    try:
+        period = chosen_period()
+    except ValueError as e:
+        return jsonify({"status": "error", "message": str(e)}), 400
     raw_minutes = request.args.get("minutes")
-    if raw_minutes is not None:
+    until = None
+    if period:
+        cutoff, until = period
+    elif raw_minutes is not None:
         try:
             minutes = int(raw_minutes)
         except ValueError:
@@ -735,7 +793,8 @@ def get_summary():
         state = _user_state(g.user_id)
         emotions = [
             log["emotion"] for log in state["logs"]
-            if cutoff is None or log["timestamp"] >= cutoff
+            if (cutoff is None or log["timestamp"] >= cutoff)
+            and (until is None or log["timestamp"] <= until)
         ]
         info = session_info(state)
 
