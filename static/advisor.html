@@ -51,6 +51,7 @@
                 <button type="button" data-minutes="60" aria-pressed="false">1 hour</button>
                 <button type="button" data-minutes="1440" aria-pressed="false">24 hours</button>
             </div>
+            <p class="hint" id="chosen-period" hidden></p>
             <div id="data-box">Loading...</div>
             <h4>Your saved MoodPulse reflections</h4>
             <div id="journal-entries" class="meta">Loading saved reflections…</div>
@@ -76,7 +77,10 @@
         const hint = document.getElementById('hint');
         const periodOptions = document.querySelectorAll('.period-options button');
         const validPeriods = [1, 15, 60, 1440];
-        const requestedMinutes = Number(new URLSearchParams(window.location.search).get('minutes'));
+        const query = new URLSearchParams(window.location.search);
+        const requestedMinutes = Number(query.get('minutes'));
+        const requestedStart = Number(query.get('start'));
+        const requestedEnd = Number(query.get('end'));
         const storedMinutes = Number(sessionStorage.getItem('moodpulse_insights_minutes'));
         const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -92,6 +96,9 @@
         let selectedMinutes = validPeriods.includes(requestedMinutes)
             ? requestedMinutes
             : validPeriods.includes(storedMinutes) ? storedMinutes : 1;
+        let chosenPeriod = requestedStart > 0 && requestedEnd > requestedStart
+            ? { start: requestedStart, end: requestedEnd }
+            : null;
         let loadVersion = 0;
         let generating = false;
         let resetting = false;
@@ -113,21 +120,59 @@
             return { 1: '1 minute', 15: '15 minutes', 60: '1 hour', 1440: '24 hours' }[minutes];
         }
 
-        function selectPeriod(minutes, notifyParent) {
-            if (!validPeriods.includes(minutes) || minutes === selectedMinutes) return;
-            selectedMinutes = minutes;
-            sessionStorage.setItem('moodpulse_insights_minutes', String(minutes));
-            periodOptions.forEach(option =>
-                option.setAttribute('aria-pressed', String(Number(option.dataset.minutes) === minutes))
-            );
+        function dateTime(seconds) {
+            return new Date(seconds * 1000).toLocaleString('en-GB', {
+                day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+            });
+        }
+
+        function periodPhrase() {
+            return chosenPeriod
+                ? `${dateTime(chosenPeriod.start)} – ${dateTime(chosenPeriod.end)}`
+                : `the last ${periodLabel(selectedMinutes)}`;
+        }
+
+        function periodQuery() {
+            return chosenPeriod
+                ? `start=${chosenPeriod.start}&end=${chosenPeriod.end}`
+                : `minutes=${selectedMinutes}`;
+        }
+
+        function showChosenPeriod() {
+            const note = document.getElementById('chosen-period');
+            note.hidden = !chosenPeriod;
+            if (chosenPeriod) note.textContent = `Period chosen on the Insights page: ${periodPhrase()}`;
+            periodOptions.forEach(option => option.setAttribute('aria-pressed',
+                String(!chosenPeriod && Number(option.dataset.minutes) === selectedMinutes)));
+        }
+
+        function clearLoadedData() {
             latest = null;
             latestReadings = [];
             latestHeart = null;
             latestJournal = [];
             latestSafetyJournal = [];
-            dataBox.textContent = `Loading data from the last ${periodLabel(minutes)}...`;
+            dataBox.textContent = `Loading data from ${periodPhrase()}...`;
             adviceBox.textContent = 'Select “Find patterns” when the selected period data is ready.';
             updateButton();
+        }
+
+        function selectChosenPeriod(start, end) {
+            if (!(start > 0 && end > start)) return;
+            if (chosenPeriod && chosenPeriod.start === start && chosenPeriod.end === end) return;
+            chosenPeriod = { start, end };
+            showChosenPeriod();
+            clearLoadedData();
+            void loadData();
+        }
+
+        function selectPeriod(minutes, notifyParent) {
+            if (!validPeriods.includes(minutes) || (minutes === selectedMinutes && !chosenPeriod)) return;
+            chosenPeriod = null;
+            selectedMinutes = minutes;
+            sessionStorage.setItem('moodpulse_insights_minutes', String(minutes));
+            showChosenPeriod();
+            clearLoadedData();
             if (notifyParent && window.parent !== window) {
                 window.parent.postMessage(
                     { type: 'moodpulse-period-selection', minutes },
@@ -143,9 +188,7 @@
             });
         });
 
-        periodOptions.forEach(option =>
-            option.setAttribute('aria-pressed', String(Number(option.dataset.minutes) === selectedMinutes))
-        );
+        showChosenPeriod();
 
         window.addEventListener('message', event => {
             if (
@@ -153,7 +196,11 @@
                 || event.source !== window.parent
                 || event.data?.type !== 'moodpulse-period'
             ) return;
-            selectPeriod(Number(event.data.minutes), false);
+            if (event.data.start !== undefined) {
+                selectChosenPeriod(Number(event.data.start), Number(event.data.end));
+            } else {
+                selectPeriod(Number(event.data.minutes), false);
+            }
         });
 
         function dominantOf(d) {
@@ -171,7 +218,7 @@
                 && latestJournal.length === 0
                 && !(latestHeart && Number(latestHeart.minutes_with_value) > 0)
             ) {
-                dataBox.textContent = `No data in the last ${periodLabel(selectedMinutes)}. Choose a wider period or start a session.`;
+                dataBox.textContent = `No data in ${periodPhrase()}. Choose a wider period or start a session.`;
                 return;
             }
             const line = (label, value) => {
@@ -200,7 +247,8 @@
                 && Number.isFinite(Number(latestHeart.latest_minute))
             ) {
                 line('Latest full-minute median heart rate:', `${Math.round(Number(latestHeart.latest_minute))} bpm`);
-                line('Minutes with values in the last 24 hours:', String(latestHeart.minutes_with_value));
+                line(chosenPeriod ? 'Minutes with values in this period:' : 'Minutes with values in the last 24 hours:',
+                     String(latestHeart.minutes_with_value));
             } else if (heartRates.length) {
                 line('Latest heart rate:', `${heartRates[heartRates.length - 1].value} bpm`);
             }
@@ -208,7 +256,9 @@
 
         async function loadHeartSummary() {
             try {
-                const response = await fetch('/api/heart-summary');
+                const response = await fetch(chosenPeriod
+                    ? `/api/heart-history?${periodQuery()}`
+                    : '/api/heart-summary');
                 const data = await response.json();
                 if (!response.ok || data.status !== 'success') {
                     throw new Error(data.message || 'Could not load the heart-rate summary.');
@@ -220,14 +270,14 @@
             }
         }
 
-        async function loadJournalEntries(minutes) {
+        async function loadJournalEntries(range) {
             try {
                 const response = await fetch('/api/journal');
                 const data = await response.json();
                 if (!response.ok || data.status !== 'success') {
                     throw new Error(data.message || 'Could not load journal entries.');
                 }
-                const cutoff = Date.now() - minutes * 60 * 1000;
+                const [cutoff, until] = range;
                 const validEntries = (data.entries || []).filter(entry => {
                     if (!entry || entry.demo === true || typeof entry.note !== 'string' || !entry.note.trim()) {
                         return false;
@@ -242,7 +292,7 @@
                         const createdAt = typeof entry.date === 'number'
                             ? entry.date * 1000
                             : Date.parse(entry.date);
-                        return createdAt >= cutoff;
+                        return createdAt >= cutoff && createdAt <= until;
                     }).slice(0, 5),
                     safety: validEntries.slice(0, 5)
                 };
@@ -291,18 +341,21 @@
 
         async function loadData() {
             const requestVersion = ++loadVersion;
-            const minutes = selectedMinutes;
+            const query = periodQuery();
+            const range = chosenPeriod
+                ? [chosenPeriod.start * 1000, chosenPeriod.end * 1000]
+                : [Date.now() - selectedMinutes * 60 * 1000, Infinity];
             try {
                 const [emotionResponse, sensorResponse] = await Promise.all([
-                    fetch(`/emotion-summary?minutes=${minutes}`),
-                    fetch(`/api/sensors?minutes=${minutes}`)
+                    fetch(`/emotion-summary?${query}`),
+                    fetch(`/api/sensors?${query}`)
                 ]);
                 const [d, sensors] = await Promise.all([emotionResponse.json(), sensorResponse.json()]);
                 if (!emotionResponse.ok || !sensorResponse.ok) {
                     throw new Error(d.message || sensors.message || 'Could not load your data.');
                 }
                 const [journal, heartSummary] = await Promise.all([
-                    loadJournalEntries(minutes),
+                    loadJournalEntries(range),
                     loadHeartSummary()
                 ]);
                 if (requestVersion !== loadVersion) return;
@@ -356,7 +409,7 @@
             }
         }
 
-        function renderPatterns(data, snap, minutes) {
+        function renderPatterns(data, snap, phrase) {
             adviceBox.replaceChildren();
 
             const badge = el('span', data.source === 'llm' ? 'badge llm' : 'badge',
@@ -368,7 +421,7 @@
                 adviceBox.appendChild(el('div', 'meta', 'Triggered by the journal entry.'));
             } else {
                 adviceBox.appendChild(el('div', 'meta',
-                    `Selected period: last ${periodLabel(minutes)}. Based on ${snap.total_records} facial-expression samples, `
+                    `Selected period: ${phrase}. Based on ${snap.total_records} facial-expression samples, `
                     + `${snap.reading_count} heart-rate readings, and ${snap.journal_count} journal reflections.`));
             }
 
@@ -412,6 +465,8 @@
             const hasEnoughSensorData = latestReadings.filter(r => r.type === 'heart_rate').length >= 5;
             if (snap.total_records < MIN_SAMPLES && !hasEnoughSensorData && !latestJournal.length) return;
             const minutes = selectedMinutes;
+            const period = chosenPeriod;
+            const phrase = periodPhrase();
             const snapshot = {
                 ...snap,
                 reading_count: latestReadings.length,
@@ -428,7 +483,7 @@
                     emotion_summary: snap.summary || {},
                     emotion_sample_count: snap.total_records || 0,
                     readings: latestReadings,
-                    minutes,
+                    ...(period ? { start: period.start, end: period.end } : { minutes }),
                     journal: latestJournal.map(entry => `${entry.mood || 'Reflection'}: ${entry.note}`),
                     safety_journal: latestSafetyJournal.map(entry => `${entry.mood || 'Reflection'}: ${entry.note}`)
                 };
@@ -445,7 +500,7 @@
                         : `The server returned an unexpected answer (HTTP ${res.status}).`);
                 }
 
-                if (res.ok && data.status === 'success') renderPatterns(data, snapshot, minutes);
+                if (res.ok && data.status === 'success') renderPatterns(data, snapshot, phrase);
                 else renderError(data.message || "The server could not describe patterns.");
             } catch (e) {
                 renderError(e instanceof TypeError
