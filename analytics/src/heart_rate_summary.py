@@ -1,5 +1,8 @@
+import calendar
 import struct
+import time
 from collections import Counter
+from datetime import timedelta
 from itertools import groupby
 from statistics import median
 
@@ -7,6 +10,7 @@ MIN_BPM = 30
 MAX_BPM = 220
 STUCK_AFTER = 30
 LATE_AFTER = 5
+DUPLICATE_WINDOW = 600
 MINUTE_MIN_READINGS = 30   # usable readings a minute needs to get a value
 
 PACKET_FORMAT = "<HIIBIllBB"
@@ -149,17 +153,23 @@ def check_readings(items):
             "Check each bracelet separately."
         )
 
-    seen = set()
+    seen = {}
     runs = []
 
     for reading in readings:
         sequence = reading.get("sequence")
         if sequence is not None:
             packet_id = (sequence, reading.get("uptime_ms"))
-            if packet_id in seen:
+            first_ts = seen.get(packet_id)
+            ts = reading.get("ts")
+            if packet_id in seen and (
+                ts is None
+                or first_ts is None
+                or abs(ts - first_ts) <= DUPLICATE_WINDOW
+            ):
                 reading["check"] = "duplicate"
                 continue
-            seen.add(packet_id)
+            seen[packet_id] = ts
 
             if not runs or sequence < max(runs[-1]) - 60:
                 runs.append(set())
@@ -298,15 +308,21 @@ def _minute_summary(per_minute):
     }
 
 
-def heart_rate_history(items, minutes=15):
-    """Return a summary and chart data for the latest measurement-time window."""
+def heart_rate_history(items, minutes=15, start=None, end=None):
+    """Return a summary for a recent window or an explicitly chosen period."""
+    chosen = start is not None or end is not None
+    if chosen:
+        if start is None or end is None or end <= start:
+            raise ValueError("start and end must define a valid period")
+        minutes = round((end - start) / 60)
+
     checked, _ = check_readings(items)
     times = [
         reading["measured_ts"]
         for reading in checked
         if reading.get("measured_ts") is not None
     ]
-    if not times:
+    if not times and not chosen:
         return {
             "minutes": minutes,
             "start": None,
@@ -316,13 +332,14 @@ def heart_rate_history(items, minutes=15):
             "readings": [],
         }
 
-    end = max(times)
-    start = end - minutes * 60
+    if not chosen:
+        end = max(times)
+        start = end - minutes * 60
     window = [
         reading
         for reading in checked
         if reading.get("measured_ts") is not None
-        and reading["measured_ts"] > start
+        and start <= reading["measured_ts"] <= end
     ]
     window_checked, lost = check_readings(window)
 
@@ -351,3 +368,80 @@ def heart_rate_history(items, minutes=15):
             if reading.get("measured_ts") is not None
         ]
     return history
+
+
+TIMEZONE_NAME = "Europe/Amsterdam"
+
+
+def _last_sunday_utc(year, month):
+    """Return 01:00 UTC on the last Sunday of a month."""
+    last_day = calendar.monthrange(year, month)[1]
+    weekday = calendar.weekday(year, month, last_day)
+    day = last_day - (weekday + 1) % 7
+    return calendar.timegm((year, month, day, 1, 0, 0))
+
+
+def utc_offset(ts):
+    """Return the Europe/Amsterdam UTC offset in seconds for a timestamp."""
+    year = time.gmtime(ts).tm_year
+    summer = _last_sunday_utc(year, 3) <= ts < _last_sunday_utc(year, 10)
+    return 7200 if summer else 3600
+
+
+def local_midnight(day):
+    """Convert a local calendar midnight to Unix seconds."""
+    as_if_utc = calendar.timegm(day.timetuple())
+    return as_if_utc - utc_offset(as_if_utc - 7200)
+
+
+def period_bounds(unit, last_day, count):
+    """Return local day/week boundaries, oldest period first."""
+    if unit == "day":
+        firsts = [
+            last_day - timedelta(days=i)
+            for i in range(count - 1, -1, -1)
+        ]
+        step = timedelta(days=1)
+    else:
+        monday = last_day - timedelta(days=last_day.weekday())
+        firsts = [
+            monday - timedelta(weeks=i)
+            for i in range(count - 1, -1, -1)
+        ]
+        step = timedelta(days=7)
+    return [
+        (first, local_midnight(first), local_midnight(first + step))
+        for first in firsts
+    ]
+
+
+def period_summaries(per_minute, bounds):
+    """Summarize minute medians for each day/week without treating gaps as zero."""
+    result = []
+    for first, start, end in bounds:
+        rows = [
+            row for row in per_minute
+            if start <= row["minute"] < end
+        ]
+        values = sorted(
+            row["median"] for row in rows if row["median"] is not None
+        )
+        period_minutes = round((end - start) / 60)
+        summary = {
+            "first_day": first.isoformat(),
+            "start": start,
+            "end": end,
+            "minutes_with_value": len(values),
+            "coverage": round(len(values) / period_minutes * 100, 1),
+            "used": sum(row["used"] for row in rows),
+            "removed": sum(row["removed"] for row in rows),
+            "median": round(median(values), 1) if values else None,
+            "lowest": values[0] if values else None,
+            "highest": values[-1] if values else None,
+            "change": None,
+        }
+        previous = result[-1]["median"] if result else None
+        if summary["median"] is not None and previous is not None:
+            summary["change"] = round(summary["median"] - previous, 1)
+        result.append(summary)
+    return result
