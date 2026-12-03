@@ -413,6 +413,23 @@ textarea::placeholder { color: #718174; }
   border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap;
 }
 .hr-ranges button[aria-pressed="true"] { background: #2a3a2b; color: var(--text); border-color: #4a5f4b; }
+.hr-custom { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: -6px 0 18px; font-size: 13px; color: var(--muted); }
+.hr-custom[hidden] { display: none; }
+.hr-custom label { display: flex; flex-direction: column; gap: 4px; }
+.hr-custom input, .hr-custom select {
+  background: #151c16; color: var(--text); border: 1px solid var(--border);
+  border-radius: 10px; padding: 7px 10px; font: inherit; color-scheme: dark;
+}
+.hr-custom button {
+  background: #2a3a2b; color: var(--text); border: 1px solid #4a5f4b;
+  border-radius: 999px; padding: 7px 14px; font: inherit; cursor: pointer;
+}
+.hr-custom .hr-custom-msg { flex-basis: 100%; }
+.hr-custom .hr-custom-msg.error { color: #ff8a8a; }
+.trend-card { margin-bottom: 20px; }
+.trend-card .hr-custom { margin-top: 4px; }
+.trend-chart-wrap svg { display: block; width: 100%; overflow: visible; }
+.trend-table td.no-data { color: var(--muted); font-style: italic; }
 .hr-meta { display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 18px; font-size: 12px; color: var(--muted); }
 .hr-badge { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; }
 .hr-badge.test { border-color: #6b5a1e; color: #f2d57a; }
@@ -1066,8 +1083,16 @@ textarea::placeholder { color: #718174; }
               <button type="button" data-minutes="15" aria-pressed="false">15 min</button>
               <button type="button" data-minutes="60" aria-pressed="false">1 hour</button>
               <button type="button" data-minutes="1440" aria-pressed="false">24 hours</button>
+              <button type="button" id="hr-custom-btn" aria-pressed="false" aria-controls="hr-custom">Choose period</button>
             </div>
           </div>
+          <form class="hr-custom" id="hr-custom" hidden>
+            <label>From <input type="datetime-local" id="hr-from" step="60" required></label>
+            <label>To <input type="datetime-local" id="hr-to" step="60" required></label>
+            <button type="submit">Show period</button>
+            <button type="button" id="hr-patterns" disabled>Find patterns in this period</button>
+            <span class="hr-custom-msg" id="hr-custom-msg">Choose a period of up to 12 hours.</span>
+          </form>
           <div class="hr-meta" id="hr-meta"></div>
           <div class="hr-tiles" id="hr-tiles"></div>
           <div class="card-label" id="hr-chart-title">HEART RATE OVER TIME</div>
@@ -1097,6 +1122,39 @@ textarea::placeholder { color: #718174; }
               <tbody id="hr-table-body"></tbody>
             </table>
           </details>
+        </div>
+
+        <div class="card trend-card">
+          <div class="section-heading">
+            <div>
+              <div class="card-label">BRACELET · DAILY AND WEEKLY SUMMARIES</div>
+              <h2>Heart-rate trends</h2>
+            </div>
+            <div class="hr-ranges" id="trend-units" role="group" aria-label="Days or weeks">
+              <button type="button" data-unit="day" aria-pressed="true">Days</button>
+              <button type="button" data-unit="week" aria-pressed="false">Weeks</button>
+            </div>
+          </div>
+          <form class="hr-custom" id="trend-form">
+            <label>Up to and including <input type="date" id="trend-end" required></label>
+            <label>Show <select id="trend-count"></select></label>
+            <button type="submit">Show trends</button>
+            <span class="hr-custom-msg" id="trend-msg"></span>
+          </form>
+          <div class="hr-meta" id="trend-meta"></div>
+          <div class="card-label" id="trend-chart-title">MEDIAN HEART RATE PER DAY</div>
+          <div class="trend-chart-wrap" id="trend-chart-wrap">
+            <svg id="trend-chart" role="img" aria-label="Median heart rate per day"></svg>
+          </div>
+          <p class="muted small">
+            Each value is the median of all minute medians in that day or week, so short spikes do not count.
+            The line shows the lowest to highest minute median. Days or weeks without data say "No data";
+            missing readings are never counted as zero.
+          </p>
+          <table class="hr-table trend-table">
+            <thead><tr><th id="trend-col-period">Day</th><th>Median</th><th>Lowest – highest</th><th>Change</th><th>Data</th><th>Readings used</th></tr></thead>
+            <tbody id="trend-body"></tbody>
+          </table>
         </div>
 
         <div class="card" style="margin-bottom:20px">
@@ -1252,11 +1310,11 @@ function showPage(pageName, button) {
   if (pageName === "advisor") {
     const frame = document.getElementById("advisor-frame");
     if (!frame.dataset.loaded) {
-      frame.src = `${frame.dataset.src}?minutes=${HR.minutes}`;
+      frame.src = `${frame.dataset.src}?${heartQuery()}`;
       frame.dataset.loaded = "true";
     } else if (frame.contentWindow) {
       frame.contentWindow.postMessage(
-        { type: "moodpulse-period", minutes: HR.minutes },
+        { type: "moodpulse-period", ...(HR.period || { minutes: HR.minutes }) },
         window.location.origin
       );
     }
@@ -1503,6 +1561,7 @@ async function analyzeScannerLoop(loopId) {
 // ===================================================================
 const HR = {
   minutes: 1,           // selected time range (starts at 1 minute)
+  period: null,
   data: null,           // last answer from the backend
   colors: {             // checked against colour blindness (dataviz validator)
     line: "#baff75",    // the heart rate line (the page's green)
@@ -1524,6 +1583,7 @@ const HR = {
     0x40: "simulation", 0x80: "charging"
   }
 };
+let heartRequest = 0;
 
 function describeFlags(flags) {
   const value = Number(flags);
@@ -1551,19 +1611,32 @@ function clockTime(seconds, withSeconds = false) {
   return parts.map(n => String(n).padStart(2, "0")).join(":");
 }
 
+function dateTime(seconds) {
+  const d = new Date(seconds * 1000);
+  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} ${clockTime(seconds)}`;
+}
+
+function heartQuery() {
+  return HR.period
+    ? `start=${HR.period.start}&end=${HR.period.end}`
+    : `minutes=${HR.minutes}`;
+}
+
 async function refreshHeartCard() {
   const wrap = document.getElementById("hr-chart-wrap");
-  const minutes = HR.minutes;
+  const query = heartQuery();
+  const request = ++heartRequest;
   try {
-    const data = await requestJson(`/api/heart-history?minutes=${minutes}`);
-    if (minutes !== HR.minutes) return;  // the range changed while loading
+    const data = await requestJson(`/api/heart-history?${query}`);
+    if (request !== heartRequest || query !== heartQuery()) return;
     if (data.status !== "success") throw new Error(data.message || "unexpected answer");
     HR.data = data;
     renderHeartCard();
   } catch (error) {
+    if (request !== heartRequest || query !== heartQuery()) return;
     document.getElementById("hr-meta").textContent = `Heart-rate data unavailable: ${error.message}`;
   } finally {
-    wrap.classList.remove("loading");
+    if (request === heartRequest) wrap.classList.remove("loading");
   }
 }
 
@@ -1588,7 +1661,11 @@ function renderHeartMeta(data) {
     span.textContent = text;
     items.push(span);
   };
-  if (data.end === null) {
+  if (data.chosen_period) {
+    badge(`Chosen period: ${dateTime(data.start)} – ${dateTime(data.end)}`);
+    if (data.summary.used + data.summary.removed === 0) badge("No heart-rate readings in this period");
+    if (data.summary.test_data) badge("Simulated test data", "test");
+  } else if (data.end === null) {
     badge("No heart-rate readings yet. Connect your bracelet on the Face preview page.");
   } else {
     const range = { 1: "minute", 15: "15 minutes", 60: "hour", 1440: "24 hours" }[data.minutes];
@@ -1977,23 +2054,85 @@ function renderHeartTable(data) {
   }));
 }
 
-document.querySelectorAll(".hr-ranges button").forEach(button => {
+function sendPeriodToAdvisor() {
+  const frame = document.getElementById("advisor-frame");
+  if (frame.dataset.loaded && frame.contentWindow) {
+    frame.contentWindow.postMessage(
+      { type: "moodpulse-period", ...(HR.period || { minutes: HR.minutes }) },
+      window.location.origin
+    );
+  }
+}
+
+function pressRangeButton(button) {
+  document.querySelectorAll(".heart-card .hr-ranges button").forEach(b =>
+    b.setAttribute("aria-pressed", String(b === button)));
+}
+
+document.querySelectorAll(".heart-card .hr-ranges button[data-minutes]").forEach(button => {
   button.addEventListener("click", () => {
     HR.minutes = Number(button.dataset.minutes);
+    HR.period = null;
     sessionStorage.setItem("moodpulse_insights_minutes", String(HR.minutes));
-    document.querySelectorAll(".hr-ranges button").forEach(b =>
-      b.setAttribute("aria-pressed", String(b === button)));
+    document.getElementById("hr-custom").hidden = true;
+    document.getElementById("hr-patterns").disabled = true;
+    pressRangeButton(button);
     document.getElementById("hr-chart-wrap").classList.add("loading");
     void refreshHeartCard();
-    const frame = document.getElementById("advisor-frame");
-    if (frame.dataset.loaded && frame.contentWindow) {
-      frame.contentWindow.postMessage(
-        { type: "moodpulse-period", minutes: HR.minutes },
-        window.location.origin
-      );
-    }
+    sendPeriodToAdvisor();
   });
 });
+
+const toInputValue = date =>
+  new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+document.getElementById("hr-custom-btn").addEventListener("click", () => {
+  const from = document.getElementById("hr-from");
+  const to = document.getElementById("hr-to");
+  if (!from.value || !to.value) {
+    const now = new Date();
+    now.setSeconds(0, 0);
+    to.value = toInputValue(now);
+    from.value = toInputValue(new Date(now.getTime() - 3600000));
+  }
+  document.getElementById("hr-custom").hidden = false;
+  pressRangeButton(document.getElementById("hr-custom-btn"));
+  from.focus();
+});
+["hr-from", "hr-to"].forEach(id => {
+  document.getElementById(id).addEventListener("input", () => {
+    document.getElementById("hr-patterns").disabled = true;
+  });
+});
+
+document.getElementById("hr-custom").addEventListener("submit", event => {
+  event.preventDefault();
+  const msg = document.getElementById("hr-custom-msg");
+  const start = new Date(document.getElementById("hr-from").value).getTime() / 1000;
+  const end = new Date(document.getElementById("hr-to").value).getTime() / 1000;
+  let problem = "";
+  if (!Number.isFinite(start) || !Number.isFinite(end)) problem = "Fill in both the start and the end.";
+  else if (end - start < 60) problem = "The end must be at least one minute after the start.";
+  else if (end - start > 12 * 3600) problem = "Choose a period of up to 12 hours.";
+  msg.classList.toggle("error", Boolean(problem));
+  if (problem) {
+    msg.textContent = problem;
+    return;
+  }
+  msg.textContent = "Choose a period of up to 12 hours.";
+  HR.period = { start, end };
+  document.getElementById("hr-patterns").disabled = false;
+  document.getElementById("hr-chart-wrap").classList.add("loading");
+  void refreshHeartCard();
+  sendPeriodToAdvisor();
+});
+
+document.getElementById("hr-patterns").addEventListener("click", () => {
+  if (HR.period) {
+    showPage("advisor", document.querySelector("button[onclick*=\"'advisor'\"]"));
+  }
+});
+
 window.addEventListener("message", event => {
   const frame = document.getElementById("advisor-frame");
   if (
@@ -2002,7 +2141,7 @@ window.addEventListener("message", event => {
     || event.data?.type !== "moodpulse-period-selection"
   ) return;
   const minutes = Number(event.data.minutes);
-  const button = [...document.querySelectorAll(".hr-ranges button")]
+  const button = [...document.querySelectorAll(".heart-card .hr-ranges button[data-minutes]")]
     .find(option => Number(option.dataset.minutes) === minutes);
   if (button) button.click();
 });
@@ -2020,6 +2159,224 @@ new ResizeObserver(entries => {
     if (HR.data) renderHeartCard();
   }
 }).observe(document.getElementById("hr-chart-wrap"));
+
+const TREND = { unit: "day", counts: { day: [7, 14], week: [4, 8] }, data: null, request: 0 };
+const AMSTERDAM = "Europe/Amsterdam";
+
+function amsterdamDate(seconds, options) {
+  return new Date(seconds * 1000).toLocaleDateString("en-GB", {
+    timeZone: AMSTERDAM,
+    ...options
+  });
+}
+
+function todayInAmsterdam() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: AMSTERDAM,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function trendPeriodLabel(period, unit) {
+  const first = amsterdamDate(period.start, { weekday: "short", day: "numeric", month: "short" });
+  if (unit === "day") return first;
+  const last = amsterdamDate(period.end - 1, { weekday: "short", day: "numeric", month: "short" });
+  return `${first} – ${last}`;
+}
+
+function trendCoverage(period) {
+  if (!period.minutes_with_value) return "No data";
+  const hours = Math.floor(period.minutes_with_value / 60);
+  const minutes = period.minutes_with_value % 60;
+  return `${hours ? `${hours} h ` : ""}${minutes} min (${period.coverage}%)`;
+}
+
+function fillTrendCounts() {
+  const word = TREND.unit === "day" ? "days" : "weeks";
+  document.getElementById("trend-count").replaceChildren(...TREND.counts[TREND.unit].map(count => {
+    const option = document.createElement("option");
+    option.value = count;
+    option.textContent = `${count} ${word}`;
+    return option;
+  }));
+}
+
+async function refreshTrends() {
+  const msg = document.getElementById("trend-msg");
+  const unit = TREND.unit;
+  const end = document.getElementById("trend-end").value;
+  const count = document.getElementById("trend-count").value;
+  const request = ++TREND.request;
+  const params = new URLSearchParams({ unit, end, count });
+  try {
+    const data = await requestJson(`/api/heart-trends?${params}`);
+    if (request !== TREND.request) return;
+    if (data.status !== "success") throw new Error(data.message || "unexpected answer");
+    TREND.data = data;
+    msg.classList.remove("error");
+    msg.textContent = "";
+    renderTrends();
+  } catch (error) {
+    if (request !== TREND.request) return;
+    msg.classList.add("error");
+    msg.textContent = `Could not load the trends: ${error.message}`;
+  }
+}
+
+function renderTrends() {
+  const data = TREND.data;
+  const { unit, periods } = data;
+  const withData = periods.filter(period => period.median !== null).length;
+  const word = unit === "day" ? "days" : "weeks";
+  const meta = document.getElementById("trend-meta");
+  const badge = text => {
+    const span = document.createElement("span");
+    span.className = "hr-badge";
+    span.textContent = text;
+    return span;
+  };
+  const first = amsterdamDate(periods[0].start, { day: "numeric", month: "short", year: "numeric" });
+  const last = amsterdamDate(periods[periods.length - 1].end - 1, { day: "numeric", month: "short", year: "numeric" });
+  meta.replaceChildren(
+    badge(`${first} – ${last}`),
+    badge(unit === "day"
+      ? "A day runs from 00:00 to 24:00, Amsterdam time"
+      : "A week runs from Monday 00:00 to Sunday 24:00, Amsterdam time"),
+    badge(`${withData} of ${periods.length} ${word} with data`)
+  );
+  document.getElementById("trend-chart-title").textContent =
+    unit === "day" ? "MEDIAN HEART RATE PER DAY" : "MEDIAN HEART RATE PER WEEK";
+  document.getElementById("trend-col-period").textContent = unit === "day" ? "Day" : "Week";
+  renderTrendChart(data);
+
+  const cell = (text, className) => {
+    const td = document.createElement("td");
+    td.textContent = text;
+    if (className) td.className = className;
+    return td;
+  };
+  document.getElementById("trend-body").replaceChildren(...periods.slice().reverse().map(period => {
+    const row = document.createElement("tr");
+    const noData = period.median === null;
+    const change = period.change === null
+      ? "–"
+      : `${period.change > 0 ? "+" : period.change < 0 ? "−" : ""}${Math.abs(period.change)} bpm`;
+    row.append(
+      cell(trendPeriodLabel(period, unit)),
+      cell(noData ? "No data" : `${period.median} bpm`, noData ? "no-data" : ""),
+      cell(noData ? "–" : `${period.lowest} – ${period.highest} bpm`),
+      cell(change),
+      cell(trendCoverage(period), noData ? "no-data" : ""),
+      cell(period.used)
+    );
+    return row;
+  }));
+}
+
+function renderTrendChart(data) {
+  const svg = document.getElementById("trend-chart");
+  const wrap = document.getElementById("trend-chart-wrap");
+  const width = Math.max(320, Math.round(wrap.getBoundingClientRect().width));
+  const height = 230, left = 40, right = 16, top = 24, bottom = 34;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("height", height);
+  svg.replaceChildren();
+
+  const { periods } = data;
+  svg.setAttribute(
+    "aria-label",
+    data.unit === "day" ? "Median heart rate per day" : "Median heart rate per week"
+  );
+  const values = periods
+    .filter(period => period.median !== null)
+    .flatMap(period => [period.lowest, period.highest]);
+  const low = values.length ? Math.floor((Math.min(...values) - 5) / 10) * 10 : 50;
+  const high = values.length ? Math.ceil((Math.max(...values) + 5) / 10) * 10 : 100;
+  const step = (width - left - right) / periods.length;
+  const x = index => left + step * (index + 0.5);
+  const y = value => top + (high - value) / (high - low) * (height - top - bottom);
+  const addText = (attributes, text) => {
+    const node = svgEl("text", attributes);
+    node.textContent = text;
+    svg.append(node);
+  };
+
+  const gridStep = high - low > 60 ? 20 : 10;
+  for (let value = low; value <= high; value += gridStep) {
+    svg.append(svgEl("line", {
+      x1: left, x2: width - right, y1: y(value), y2: y(value), class: "hr-grid"
+    }));
+    addText({ x: left - 8, y: y(value) + 4, "text-anchor": "end", class: "hr-axis" }, value);
+  }
+  addText({ x: left - 8, y: top - 10, "text-anchor": "end", class: "hr-axis" }, "bpm");
+
+  let segment = [];
+  const flush = () => {
+    if (segment.length > 1) {
+      svg.append(svgEl("polyline", {
+        points: segment.join(" "), fill: "none", stroke: HR.colors.line,
+        "stroke-width": 2, "stroke-linejoin": "round"
+      }));
+    }
+    segment = [];
+  };
+  periods.forEach((period, index) => {
+    if (period.median === null) flush();
+    else segment.push(`${x(index)},${y(period.median)}`);
+  });
+  flush();
+
+  periods.forEach((period, index) => {
+    const label = data.unit === "day"
+      ? amsterdamDate(period.start, { weekday: "short", day: "numeric" })
+      : amsterdamDate(period.start, { day: "numeric", month: "short" });
+    addText({ x: x(index), y: height - 10, "text-anchor": "middle", class: "hr-axis" }, label);
+    if (period.median === null) {
+      addText({ x: x(index), y: y(low) - 8, "text-anchor": "middle", class: "hr-axis" }, "No data");
+      return;
+    }
+    svg.append(svgEl("line", {
+      x1: x(index), x2: x(index), y1: y(period.lowest), y2: y(period.highest),
+      stroke: HR.colors.line, "stroke-width": 2, opacity: 0.35, "stroke-linecap": "round"
+    }));
+    const dot = svgEl("circle", {
+      cx: x(index), cy: y(period.median), r: 5, fill: HR.colors.line,
+      stroke: "#171e18", "stroke-width": 2
+    });
+    const title = svgEl("title");
+    title.textContent = `${trendPeriodLabel(period, data.unit)}: median ${period.median} bpm, `
+      + `lowest ${period.lowest}, highest ${period.highest}, ${trendCoverage(period)} of data`;
+    dot.append(title);
+    svg.append(dot);
+    addText({
+      x: x(index) + 10, y: y(period.median) + 4, fill: "#f1f7f0",
+      "font-size": 12, "font-weight": 600
+    }, Math.round(period.median));
+  });
+}
+
+document.querySelectorAll("#trend-units button").forEach(button => {
+  button.addEventListener("click", () => {
+    TREND.unit = button.dataset.unit;
+    document.querySelectorAll("#trend-units button").forEach(option =>
+      option.setAttribute("aria-pressed", String(option === button)));
+    fillTrendCounts();
+    void refreshTrends();
+  });
+});
+document.getElementById("trend-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void refreshTrends();
+});
+document.getElementById("trend-end").value = todayInAmsterdam();
+fillTrendCounts();
+new ResizeObserver(() => {
+  if (TREND.data) renderTrendChart(TREND.data);
+}).observe(document.getElementById("trend-chart-wrap"));
 
 async function refreshBackendInsights() {
   const container = document.getElementById("backend-insights");
@@ -2262,6 +2619,8 @@ async function initializeDashboard() {
   renderEverything();
   await refreshBackendInsights();
   window.setInterval(refreshBackendInsights, 5000);
+  await refreshTrends();
+  window.setInterval(refreshTrends, 60000);
 }
 
 document.getElementById("logout-button").addEventListener("click", async () => {
