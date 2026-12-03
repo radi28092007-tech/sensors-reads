@@ -597,6 +597,21 @@ def heart_readings_until_latest(user_id, device_id, seconds):
     return [_as_dict(row) for row in rows]
 
 
+def heart_readings_between(user_id, start, end):
+    """Return one user's heart-rate readings received in a Unix-time range."""
+    if storage() == "memory":
+        return [_as_dict(r) for r in _memory_select(
+            lambda r: r["user_id"] == user_id and r["type"] == "heart_rate"
+            and start <= r["ts"] <= end)]
+    with connect() as db:
+        rows = db.execute(
+            "SELECT * FROM readings WHERE user_id = %s AND type = 'heart_rate'"
+            " AND ts BETWEEN %s AND %s ORDER BY ts, id",
+            (user_id, start, end),
+        ).fetchall()
+    return [_as_dict(row) for row in rows]
+
+
 def clear(user_id):
     """Delete only the specified account's stored sensor readings."""
     if storage() == "memory":
