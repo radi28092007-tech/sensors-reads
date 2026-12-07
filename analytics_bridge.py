@@ -4,7 +4,7 @@ Connects Flask to the heart-rate analytics module and database.
 
 import math
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 ANALYTICS_SRC = Path(__file__).resolve().parent / "analytics" / "src"
@@ -18,7 +18,12 @@ sys.path.insert(0, str(ANALYTICS_SRC))
 
 import database  # noqa: E402
 from heart_rate_summary import (  # noqa: E402
+    BASELINE_DAY_MINUTES,
+    BASELINE_DAYS,
+    BASELINE_MIN_DAYS,
+    DEVIATION_PERCENT,
     TIMEZONE_NAME,
+    add_baselines,
     clean_readings,
     heart_rate_history,
     minute_medians,
@@ -129,9 +134,16 @@ def check_trend_request(unit, last_day, count):
 def heart_trends(user_id, unit, last_day, count):
     """Build daily/weekly summaries for this account, without mixing devices."""
     bounds = period_bounds(unit, last_day, count)
+    first_day = bounds[0][0] - timedelta(days=BASELINE_DAYS)
+    final_day = bounds[-1][0] + timedelta(days=0 if unit == "day" else 6)
+    day_bounds = period_bounds(
+        "day",
+        final_day,
+        (final_day - first_day).days + 1,
+    )
     readings = database.heart_readings_between(
         user_id,
-        bounds[0][1] - FETCH_BEFORE,
+        day_bounds[0][1] - FETCH_BEFORE,
         bounds[-1][2] + FETCH_AFTER,
     )
 
@@ -145,10 +157,18 @@ def heart_trends(user_id, unit, last_day, count):
             if previous is None or row["used"] > previous["used"]:
                 best[row["minute"]] = row
 
+    per_minute = [best[minute] for minute in sorted(best)]
     return {
         "unit": unit,
         "timezone": TIMEZONE_NAME,
-        "periods": period_summaries(
-            [best[minute] for minute in sorted(best)], bounds
+        "periods": add_baselines(
+            period_summaries(per_minute, bounds),
+            period_summaries(per_minute, day_bounds),
         ),
+        "baseline_rule": {
+            "days": BASELINE_DAYS,
+            "min_days": BASELINE_MIN_DAYS,
+            "day_minutes": BASELINE_DAY_MINUTES,
+            "percent": DEVIATION_PERCENT,
+        },
     }
