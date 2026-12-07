@@ -1023,6 +1023,21 @@ textarea::placeholder { color: #718174; }
 
           <div class="stack">
 
+            <div class="card">
+              <div class="card-label">BRACELET</div>
+              <h2>Sensor readings</h2>
+              <p class="card-description">
+                Connect your bracelet to send heart-rate readings to the backend.
+              </p>
+              <div class="scanner-controls">
+                <button id="connect-bracelet" class="btn btn-primary" type="button">Connect bracelet</button>
+                <button id="disconnect-bracelet" class="btn btn-secondary" type="button" disabled>Disconnect</button>
+              </div>
+              <p id="bracelet-status" class="small" role="status" aria-live="polite">
+                Bracelet disconnected.
+              </p>
+            </div>
+
             <div class="card hero-stat">
               <div class="card-label">YOUR MOMENTS MATTER</div>
               <h2>Keep showing up<br>for yourself.</h2>
@@ -1182,21 +1197,6 @@ textarea::placeholder { color: #718174; }
               </p>
               <p class="card-description">
                 Your camera data is not added to your self-reported check-ins.
-              </p>
-            </div>
-
-            <div class="card">
-              <div class="card-label">BRACELET</div>
-              <h2>Sensor readings</h2>
-              <p class="card-description">
-                Connect your bracelet to send heart-rate readings to the backend.
-              </p>
-              <div class="scanner-controls">
-                <button id="connect-bracelet" class="btn btn-primary" type="button">Connect bracelet</button>
-                <button id="disconnect-bracelet" class="btn btn-secondary" type="button" disabled>Disconnect</button>
-              </div>
-              <p id="bracelet-status" class="small" role="status" aria-live="polite">
-                Bracelet disconnected.
               </p>
             </div>
 
@@ -1892,7 +1892,7 @@ function renderHeartMeta(data) {
     if (data.summary.used + data.summary.removed === 0) badge("No heart-rate readings in this period");
     if (data.summary.test_data) badge("Simulated test data", "test");
   } else if (data.end === null) {
-    badge("No heart-rate readings yet. Connect your bracelet on the Face preview page.");
+    badge("No heart-rate readings yet. Connect your bracelet on the Overview page.");
   } else {
     const range = { 1: "minute", 15: "15 minutes", 60: "hour", 1440: "24 hours" }[data.minutes];
     badge(`Last ${range} of data, up to ${clockTime(data.end)}`);
@@ -2975,6 +2975,10 @@ window.addEventListener("pagehide", () => {
         text: "Your two most recent saved entries appear here. You can open the full journal to browse your entries." },
       { target: "#overviewChart", title: "Your writing activity",
         text: "The chart shows how many reflections you wrote on each of the last seven days." },
+      { target: "#connect-bracelet", title: "Connect your bracelet",
+        text: "On a supported desktop browser over HTTPS, connect to the XIAO bracelet to send heart-rate readings to MoodPulse. The tutorial will not start the connection." },
+      { target: "#bracelet-status", title: "Bracelet status",
+        text: "Connection, syncing, and sensor messages appear here. A successful sync reports how many heart-rate readings were saved." },
       { target: ".nav button[onclick*=\"'journal'\"]", title: "Open your journal",
         text: "Use the sidebar to write a longer entry or browse your saved reflections." },
       { target: ".topbar-actions", title: "Help on every page",
@@ -2992,17 +2996,13 @@ window.addEventListener("pagehide", () => {
     ],
     scanner: [
       { target: "#scanner h1", title: "Face preview",
-        text: "This page contains camera sessions and expression estimates. The tutorial does not switch on your camera or connect your bracelet." },
+        text: "This page contains camera sessions and expression estimates. The tutorial does not switch on your camera." },
       { target: "#scanner-video", title: "Camera preview",
         text: "After you start a session and allow camera access, the live preview appears here. Camera access requires localhost or HTTPS." },
       { target: "#scanner .scanner-controls", title: "Start and stop the camera",
         text: "Start camera session requests camera access and sends frames for analysis. Stop camera session ends the capture." },
       { target: "#scanDescription", title: "Read the result",
-        text: "Expression estimates and connection messages appear here. Expressions are only estimates and are not a diagnosis." },
-      { target: "#connect-bracelet", title: "Connect your bracelet",
-        text: "On a supported desktop browser over HTTPS, connect to the XIAO bracelet to send heart-rate readings to MoodPulse. The tutorial will not start the connection." },
-      { target: "#bracelet-status", title: "Bracelet status",
-        text: "Connection, syncing, and sensor messages appear here. A successful sync reports how many heart-rate readings were saved." }
+        text: "Expression estimates and camera messages appear here. Expressions are only estimates and are not a diagnosis." }
     ],
     insights: [
       { target: "#insights h1", title: "Your Insights",
