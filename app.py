@@ -61,6 +61,11 @@ MAX_SENSOR_BATCH = 500
 SENSOR_TYPES = {"heart_rate"}
 state_lock = threading.Lock()
 model_lock = threading.Lock()
+user_request_locks = [threading.Lock() for _ in range(64)]
+delete_attempts_lock = threading.Lock()
+delete_failed_attempts = {}
+DELETE_ACCOUNT_MAX_ATTEMPTS = 5
+DELETE_ACCOUNT_LOCKOUT_SECONDS = 300
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ALLOWED_GENDERS = {"male", "female", "rather-not-say"}
 CONSENT_NOTICE_VERSION = "2026-11-24"
@@ -123,7 +128,33 @@ def enforce_login_and_same_origin():
             return jsonify({"status": "error", "message": "Authentication required."}), 401
         return redirect("/login")
 
+    request_lock = user_request_locks[user_id % len(user_request_locks)]
+    request_lock.acquire()
+    g.user_request_lock = request_lock
+
+    error = database_unavailable()
+    if error:
+        return error
+    try:
+        user = database.user_by_id(user_id)
+    except Exception:
+        app.logger.exception("Authenticated account lookup failed.")
+        return jsonify({"status": "error", "message": "Account access is temporarily unavailable."}), 503
+    if user is None:
+        session.clear()
+        if request.path.startswith("/api/"):
+            return jsonify({"status": "error", "message": "Account no longer exists."}), 401
+        return redirect("/login")
+
     g.user_id = user_id
+
+
+@app.teardown_request
+def release_user_request_lock(error=None):
+    del error
+    request_lock = g.pop("user_request_lock", None)
+    if request_lock is not None:
+        request_lock.release()
 
 
 def warm_up():
@@ -343,6 +374,105 @@ def auth_login():
 
 @app.route("/api/auth/logout", methods=["POST"])
 def auth_logout():
+    session.clear()
+    return jsonify({"status": "success"})
+
+
+def _delete_account_retry_after(user_id):
+    now = time.monotonic()
+    with delete_attempts_lock:
+        attempt = delete_failed_attempts.get(user_id)
+        if attempt is None:
+            return 0
+        remaining = attempt["locked_until"] - now
+        if remaining <= 0:
+            delete_failed_attempts.pop(user_id, None)
+            return 0
+        if attempt["attempts"] >= DELETE_ACCOUNT_MAX_ATTEMPTS:
+            return max(1, int(remaining))
+        return 0
+
+
+def _record_delete_account_failure(user_id):
+    now = time.monotonic()
+    with delete_attempts_lock:
+        attempt = delete_failed_attempts.get(user_id)
+        if attempt is None or attempt["locked_until"] <= now:
+            attempt = {"attempts": 0, "locked_until": now + DELETE_ACCOUNT_LOCKOUT_SECONDS}
+            delete_failed_attempts[user_id] = attempt
+        attempt["attempts"] += 1
+        if attempt["attempts"] >= DELETE_ACCOUNT_MAX_ATTEMPTS:
+            attempt["locked_until"] = now + DELETE_ACCOUNT_LOCKOUT_SECONDS
+
+
+@app.route("/api/auth/delete-account", methods=["DELETE"])
+def auth_delete_account():
+    error = database_unavailable()
+    if error:
+        return error
+
+    retry_after = _delete_account_retry_after(g.user_id)
+    if retry_after:
+        response = jsonify({
+            "status": "error",
+            "message": "Too many incorrect password attempts. Try again later.",
+        })
+        response.headers["Retry-After"] = str(retry_after)
+        return response, 429
+
+    data = request.get_json(silent=True)
+    password = data.get("password") if isinstance(data, dict) else None
+    if not isinstance(password, str) or not password:
+        return jsonify({"status": "error", "message": "Enter your current password."}), 400
+    try:
+        password_bytes = password.encode("utf-8")
+    except UnicodeEncodeError:
+        return jsonify({"status": "error", "message": "Invalid password."}), 400
+    if len(password_bytes) > 1024:
+        return jsonify({"status": "error", "message": "Invalid password."}), 400
+
+    try:
+        stored_hash = database.user_password_hash(g.user_id)
+    except Exception:
+        app.logger.exception("Could not retrieve account hash for deletion.")
+        return jsonify({"status": "error", "message": "Account deletion is temporarily unavailable."}), 503
+    if not stored_hash:
+        session.clear()
+        return jsonify({"status": "error", "message": "Account no longer exists."}), 401
+    if not stored_hash.startswith("$argon2id$"):
+        app.logger.warning("Account %s uses an unsupported password hash.", g.user_id)
+        return jsonify({
+            "status": "error",
+            "message": "Reset your password before deleting this account.",
+        }), 401
+
+    try:
+        password_matches = password_hasher.verify(stored_hash, password)
+    except VerifyMismatchError:
+        password_matches = False
+    except (InvalidHashError, VerificationError, ValueError, TypeError):
+        app.logger.exception("Stored password hash could not be verified for deletion.")
+        return jsonify({"status": "error", "message": "Account deletion is temporarily unavailable."}), 503
+    if not password_matches:
+        _record_delete_account_failure(g.user_id)
+        return jsonify({"status": "error", "message": "The current password is incorrect."}), 403
+
+    try:
+        deleted = database.delete_user_account(g.user_id, stored_hash)
+    except Exception:
+        app.logger.exception("Account deletion failed.")
+        return jsonify({"status": "error", "message": "Account deletion failed. Try again later."}), 503
+    if not deleted:
+        return jsonify({
+            "status": "error",
+            "message": "The account changed during verification. Sign in again and retry.",
+        }), 409
+
+    database.clear_user_memory(g.user_id)
+    with state_lock:
+        user_states.pop(g.user_id, None)
+    with delete_attempts_lock:
+        delete_failed_attempts.pop(g.user_id, None)
     session.clear()
     return jsonify({"status": "success"})
 
@@ -586,6 +716,7 @@ def sensor_readings_route():
             "device_id": (0, 0xFFFF),
             "sequence": (0, 0xFFFFFFFF),
             "uptime_ms": (0, 0xFFFFFFFF),
+            "heart_last_beat_ms": (0, 0xFFFFFFFF),
             "battery": (0, 100), 
             "flags": (0, 0xFF),
         }
