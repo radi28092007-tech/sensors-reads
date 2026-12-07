@@ -3,8 +3,8 @@
 const UART_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const UART_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
-// Packed Payload layout emitted by xiao.ino
-const PACKET_SIZE = 25;
+// Packed 17-byte Payload layout emitted by firmware/xiao.
+const PACKET_SIZE = 17;
 const FLAG_BLE_ERROR = 0x01;
 const FLAG_SENSOR_ERROR = 0x02;
 const FLAG_BUFFER_OVERFLOW = 0x04;
@@ -248,10 +248,8 @@ function decodePacket(packet) {
     uptimeMs: view.getUint32(6, true),
     heartBpm: view.getUint8(10),
     heartLastBeat: view.getUint32(11, true),
-    irValue: view.getInt32(15, true),
-    redValue: view.getInt32(19, true),
-    battery: view.getUint8(23),
-    flags: view.getUint8(24),
+    battery: view.getUint8(15),
+    flags: view.getUint8(16),
     receivedAt: Date.now() / 1000
   };
 }
@@ -329,6 +327,7 @@ function makeSensorBatch(readings) {
       device_id: reading.deviceId,
       sequence: reading.sequence,
       uptime_ms: reading.uptimeMs,
+      heart_last_beat_ms: reading.heartLastBeat,
       battery: reading.battery,
       flags: reading.flags,
       buffered: isOfflineFlagged || ageMs >= BUFFERED_AGE_SECONDS * 1000
