@@ -17,7 +17,16 @@ except ImportError:          # only needed when a PostgreSQL URL is configured
     psycopg = None
 
 # Bracelet fields that are stored next to the value.
-READING_FIELDS = ("sequence", "uptime_ms", "device_id", "is_test", "flags", "battery", "buffered")
+READING_FIELDS = (
+    "sequence",
+    "uptime_ms",
+    "heart_last_beat_ms",
+    "device_id",
+    "is_test",
+    "flags",
+    "battery",
+    "buffered",
+)
 FLAG_SIMULATION_MODE = 0x40
 MAX_MEMORY_READINGS = 20000   # memory storage keeps at most this many readings
 
@@ -86,6 +95,7 @@ CREATE TABLE IF NOT EXISTS readings (
     device_id   INTEGER,                     -- which bracelet
     sequence    BIGINT,                      -- the bracelet's reading counter
     uptime_ms   BIGINT,                      -- time since the bracelet was switched on
+    heart_last_beat_ms BIGINT,                -- last beat time since the bracelet was switched on
     is_test     SMALLINT,                    -- 1 = simulated reading
     flags       SMALLINT,                    -- status bits from the bracelet (see analytics README)
     battery     SMALLINT,                    -- battery percentage
@@ -95,6 +105,7 @@ CREATE TABLE IF NOT EXISTS readings (
 -- databases made before the "buffered" column existed get it added
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS buffered BOOLEAN;
 ALTER TABLE readings ADD COLUMN IF NOT EXISTS user_id BIGINT REFERENCES public.users(id);
+ALTER TABLE readings ADD COLUMN IF NOT EXISTS heart_last_beat_ms BIGINT;
 CREATE INDEX IF NOT EXISTS readings_by_device_time ON readings (device_id, ts);
 CREATE INDEX IF NOT EXISTS readings_by_time ON readings (ts);
 CREATE INDEX IF NOT EXISTS readings_by_user_device_time ON readings (user_id, device_id, ts);
@@ -263,6 +274,55 @@ def user_by_id(user_id):
             " FROM public.users WHERE id = %s",
             (user_id,),
         ).fetchone()
+
+
+def user_password_hash(user_id):
+    """Return one account's password hash for recent-password verification."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT password_hash FROM public.users WHERE id = %s",
+            (user_id,),
+        ).fetchone()
+    return row["password_hash"] if row else None
+
+
+def delete_user_account(user_id, expected_password_hash):
+    """Atomically delete one account and its owned rows if its hash is unchanged."""
+    with connect() as db:
+        user = db.execute(
+            "SELECT id FROM public.users"
+            " WHERE id = %s AND password_hash = %s FOR UPDATE",
+            (user_id, expected_password_hash),
+        ).fetchone()
+        if user is None:
+            return False
+
+        db.execute("DELETE FROM public.measurements WHERE user_id = %s", (user_id,))
+        db.execute("DELETE FROM readings WHERE user_id = %s", (user_id,))
+        db.execute("DELETE FROM public.journal_entries WHERE user_id = %s", (user_id,))
+        db.execute("DELETE FROM public.devices WHERE user_id = %s", (user_id,))
+        deleted = db.execute(
+            "DELETE FROM public.users WHERE id = %s RETURNING id",
+            (user_id,),
+        ).fetchone()
+    return deleted is not None
+
+
+def clear_user_memory(user_id):
+    """Remove this account's in-memory readings and journal migration state."""
+    with _memory_lock:
+        _memory_readings[:] = [
+            reading for reading in _memory_readings
+            if reading.get("user_id") != user_id
+        ]
+
+    with _journal_migration_lock:
+        with _memory_journal_lock:
+            _memory_journal_entries[:] = [
+                entry for entry in _memory_journal_entries
+                if entry.get("user_id") != user_id
+            ]
+        _journal_migrated_users.discard(user_id)
 
 
 def journal_entries(user_id, limit=300):
@@ -506,14 +566,15 @@ def add_readings(user_id, readings):
 
     rows = [(user_id, r["type"], r["value"], r["ts"],
              r.get("device_id"), r.get("sequence"), r.get("uptime_ms"),
+             r.get("heart_last_beat_ms"),
              _with_test_mark(r), r.get("flags"), r.get("battery"), r.get("buffered"))
             for r in readings]
     with connect() as db:
         with db.cursor() as cur:
             cur.executemany(
                 "INSERT INTO readings (user_id, type, value, ts, device_id, sequence, uptime_ms,"
-                " is_test, flags, battery, buffered)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " heart_last_beat_ms, is_test, flags, battery, buffered)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 rows)
         return db.execute(
             "SELECT COUNT(*) AS n FROM readings WHERE user_id = %s AND type = 'heart_rate'",
