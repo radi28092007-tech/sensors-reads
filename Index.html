@@ -158,6 +158,168 @@ select:focus-visible {
   justify-content: space-between;
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tutorial-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tutorial-button:hover {
+  color: var(--green);
+  background: #1b281d;
+  border-color: #496047;
+}
+
+#delete-account-button {
+  color: #ffb4a9;
+  border-color: #633d39;
+  background: #2a1c1b;
+}
+
+#delete-account-button:hover {
+  background: #442523;
+}
+
+.delete-account-submit {
+  color: #ffb4a9;
+  border-color: #633d39;
+  background: #2a1c1b;
+}
+
+.delete-account-submit:hover {
+  background: #442523;
+}
+
+#delete-account-dialog {
+  width: min(460px, calc(100vw - 24px));
+  padding: 26px;
+  border: 1px solid #633d39;
+  border-radius: 18px;
+  background: var(--card);
+  color: var(--text);
+}
+
+#delete-account-dialog::backdrop {
+  background: rgb(0 0 0 / 72%);
+}
+
+.delete-account-warning {
+  color: #ffb4a9;
+}
+
+.delete-account-field {
+  display: grid;
+  gap: 7px;
+  margin-top: 16px;
+  color: var(--muted);
+}
+
+.delete-account-field input {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #101511;
+  color: var(--text);
+  font: inherit;
+}
+
+.delete-account-field input:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+#delete-account-status {
+  min-height: 20px;
+  color: #ffb4a9;
+  font-size: 13px;
+}
+
+.delete-account-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.delete-account-actions button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+#moodpulse-tour {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+#moodpulse-tour::backdrop { background: rgb(0 0 0 / 65%); }
+
+.tour-highlight {
+  position: fixed;
+  border: 2px solid var(--green);
+  border-radius: 12px;
+  box-shadow: 0 0 0 4px rgb(186 255 117 / 15%);
+  pointer-events: none;
+}
+
+.tour-card {
+  position: fixed;
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 22px;
+  background: #171e18;
+  border: 1px solid #5b794b;
+  border-radius: 18px;
+  box-shadow: 0 16px 50px #0008;
+}
+
+.tour-card h2 { font-size: 21px; margin: 12px 0; }
+.tour-card p { color: var(--muted); line-height: 1.65; margin: 0 0 18px; }
+.tour-top, .tour-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.tour-top { color: var(--green); font-size: 12px; }
+.tour-card button { min-height: 44px; }
+.tour-card button:focus-visible, #start-tour:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+.tour-progress {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--green);
+  margin-top: 16px;
+}
+
 .breadcrumb { color: var(--muted); }
 .breadcrumb strong { color: white; }
 
@@ -430,6 +592,7 @@ textarea::placeholder { color: #718174; }
 .trend-card .hr-custom { margin-top: 4px; }
 .trend-chart-wrap svg { display: block; width: 100%; overflow: visible; }
 .trend-table td.no-data { color: var(--muted); font-style: italic; }
+.trend-table td.compared-higher, .trend-table td.compared-lower { color: #f5c46b; font-weight: 600; }
 .hr-meta { display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 18px; font-size: 12px; color: var(--muted); }
 .hr-badge { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; }
 .hr-badge.test { border-color: #6b5a1e; color: #f2d57a; }
@@ -702,7 +865,18 @@ textarea::placeholder { color: #718174; }
   }
   .sidebar-bottom { display: none; }
   .content { padding: 30px 18px; }
-  .topbar { padding: 0 18px; }
+  .topbar {
+    height: auto;
+    min-height: 75px;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 18px;
+  }
+  .topbar-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .topbar .demo-badge { display: none; }
   .stats { grid-template-columns: 1fr; }
   .card { padding: 20px; }
   .form-footer {
@@ -773,8 +947,13 @@ textarea::placeholder { color: #718174; }
         MoodPulse / <strong id="pageName">Overview</strong>
       </div>
 
-      <div>
+      <div class="topbar-actions">
         <span id="account-name"></span>
+        <button class="tutorial-button" id="start-tour" type="button"
+          aria-haspopup="dialog" aria-controls="moodpulse-tour"
+          title="Show the tutorial for this page">Tutorial</button>
+        <button class="btn" id="delete-account-button" type="button"
+          aria-haspopup="dialog" aria-controls="delete-account-dialog">Delete account</button>
         <button class="btn btn-secondary" id="logout-button" type="button">Sign out</button>
         <span class="demo-badge">● LIVE + LOCAL DATA</span>
       </div>
@@ -814,7 +993,7 @@ textarea::placeholder { color: #718174; }
 
               <div class="form-footer">
                 <small class="muted">
-                  Your reflections stay in this browser.
+                  Your reflections are saved to your account.
                 </small>
 
                 <button class="btn btn-primary" onclick="saveCheckin()">
@@ -914,7 +1093,7 @@ textarea::placeholder { color: #718174; }
 
             <div class="form-footer">
               <small class="muted">
-                Entries are saved only on this device.
+                Entries are saved to your account.
               </small>
 
               <button class="btn btn-primary" onclick="saveJournal()">
@@ -1151,8 +1330,9 @@ textarea::placeholder { color: #718174; }
             The line shows the lowest to highest minute median. Days or weeks without data say "No data";
             missing readings are never counted as zero.
           </p>
+          <p class="muted small" id="trend-baseline-rule"></p>
           <table class="hr-table trend-table">
-            <thead><tr><th id="trend-col-period">Day</th><th>Median</th><th>Lowest – highest</th><th>Change</th><th>Data</th><th>Readings used</th></tr></thead>
+            <thead><tr><th id="trend-col-period">Day</th><th>Median</th><th>Lowest – highest</th><th>Change</th><th>Your usual level</th><th>Data</th><th>Readings used</th></tr></thead>
             <tbody id="trend-body"></tbody>
           </table>
         </div>
@@ -1250,6 +1430,52 @@ textarea::placeholder { color: #718174; }
     </div>
   </main>
 </div>
+
+<dialog id="delete-account-dialog" aria-labelledby="delete-account-title">
+  <form id="delete-account-form">
+    <h2 id="delete-account-title">Delete your account?</h2>
+    <p class="delete-account-warning">
+      This permanently deletes your account, journal, bracelet readings, and
+      related data. This cannot be undone.
+    </p>
+    <label class="delete-account-field" for="delete-account-password">
+      Current password
+      <input id="delete-account-password" type="password" required
+        autocomplete="current-password" maxlength="1024">
+    </label>
+    <label class="delete-account-field" for="delete-account-confirmation">
+      Type DELETE to confirm
+      <input id="delete-account-confirmation" type="text" required
+        pattern="DELETE" autocomplete="off" spellcheck="false">
+    </label>
+    <p id="delete-account-status" role="status" aria-live="polite"></p>
+    <div class="delete-account-actions">
+      <button class="btn btn-secondary" id="cancel-delete-account" type="button">Cancel</button>
+      <button class="btn delete-account-submit" id="confirm-delete-account" type="submit">
+        Permanently delete
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="moodpulse-tour" aria-labelledby="tour-title" aria-describedby="tour-description">
+  <div class="tour-highlight" aria-hidden="true"></div>
+  <div class="tour-card">
+    <div class="tour-top">
+      <span id="tour-counter"></span>
+      <button type="button" class="text-link" id="tour-skip">Skip tour</button>
+    </div>
+    <div aria-live="polite" aria-atomic="true">
+      <h2 id="tour-title"></h2>
+      <p id="tour-description"></p>
+    </div>
+    <div class="tour-actions">
+      <button type="button" class="btn btn-secondary" id="tour-back">Back</button>
+      <button type="button" class="btn btn-primary" id="tour-next">Next →</button>
+    </div>
+    <progress class="tour-progress" id="tour-progress" aria-label="Tour progress"></progress>
+  </div>
+</dialog>
 
 <div class="toast" id="toast"></div>
 
@@ -2195,6 +2421,24 @@ function trendCoverage(period) {
   return `${hours ? `${hours} h ` : ""}${minutes} min (${period.coverage}%)`;
 }
 
+function trendCompared(period) {
+  if (period.compared === "no baseline") {
+    return `No baseline yet (${period.baseline_days} of ${TREND.data.baseline_rule.min_days} days)`;
+  }
+  if (period.compared === "too little data") {
+    return `Too little data to compare (usual ${period.baseline} bpm)`;
+  }
+  const sign = period.difference > 0 ? "+" : period.difference < 0 ? "−" : "";
+  const amount = `${sign}${Math.abs(period.difference)} bpm, `
+    + `${sign}${Math.abs(period.difference_percent)}%`;
+  const word = {
+    higher: "Higher than usual",
+    lower: "Lower than usual",
+    usual: "Usual"
+  }[period.compared];
+  return `${word} (usual ${period.baseline} bpm; ${amount})`;
+}
+
 function fillTrendCounts() {
   const word = TREND.unit === "day" ? "days" : "weeks";
   document.getElementById("trend-count").replaceChildren(...TREND.counts[TREND.unit].map(count => {
@@ -2251,6 +2495,12 @@ function renderTrends() {
   document.getElementById("trend-chart-title").textContent =
     unit === "day" ? "MEDIAN HEART RATE PER DAY" : "MEDIAN HEART RATE PER WEEK";
   document.getElementById("trend-col-period").textContent = unit === "day" ? "Day" : "Week";
+  const rule = data.baseline_rule;
+  document.getElementById("trend-baseline-rule").textContent =
+    `Your usual level is the median of your daily medians over the ${rule.days} days before each day or week. `
+    + `A day counts when it has at least ${rule.day_minutes} minutes of data, and at least ${rule.min_days} such days are needed. `
+    + `Differences of more than ${rule.percent}% are marked. This only compares numbers; it does not tell whether a difference `
+    + `comes from exercise, emotion or illness.`;
   renderTrendChart(data);
 
   const cell = (text, className) => {
@@ -2270,6 +2520,7 @@ function renderTrends() {
       cell(noData ? "No data" : `${period.median} bpm`, noData ? "no-data" : ""),
       cell(noData ? "–" : `${period.lowest} – ${period.highest} bpm`),
       cell(change),
+      cell(trendCompared(period), `compared-${period.compared}`),
       cell(trendCoverage(period), noData ? "no-data" : ""),
       cell(period.used)
     );
@@ -2343,13 +2594,27 @@ function renderTrendChart(data) {
       x1: x(index), x2: x(index), y1: y(period.lowest), y2: y(period.highest),
       stroke: HR.colors.line, "stroke-width": 2, opacity: 0.35, "stroke-linecap": "round"
     }));
+    if (period.baseline !== null && period.baseline >= low && period.baseline <= high) {
+      svg.append(svgEl("line", {
+        x1: x(index) - step * 0.3,
+        x2: x(index) + step * 0.3,
+        y1: y(period.baseline),
+        y2: y(period.baseline),
+        stroke: "#9fb3a3",
+        "stroke-width": 1.5,
+        "stroke-dasharray": "4 3"
+      }));
+    }
+    const marked = period.compared === "higher" || period.compared === "lower";
     const dot = svgEl("circle", {
-      cx: x(index), cy: y(period.median), r: 5, fill: HR.colors.line,
+      cx: x(index), cy: y(period.median), r: marked ? 6 : 5,
+      fill: marked ? "#f5c46b" : HR.colors.line,
       stroke: "#171e18", "stroke-width": 2
     });
     const title = svgEl("title");
     title.textContent = `${trendPeriodLabel(period, data.unit)}: median ${period.median} bpm, `
-      + `lowest ${period.lowest}, highest ${period.highest}, ${trendCoverage(period)} of data`;
+      + `lowest ${period.lowest}, highest ${period.highest}, ${trendCoverage(period)} of data. `
+      + trendCompared(period);
     dot.append(title);
     svg.append(dot);
     addText({
@@ -2633,6 +2898,58 @@ document.getElementById("logout-button").addEventListener("click", async () => {
   window.location.href = "/login";
 });
 
+const deleteAccountDialog = document.getElementById("delete-account-dialog");
+const deleteAccountForm = document.getElementById("delete-account-form");
+const deleteAccountPassword = document.getElementById("delete-account-password");
+const deleteAccountConfirmation = document.getElementById("delete-account-confirmation");
+const deleteAccountStatus = document.getElementById("delete-account-status");
+const confirmDeleteAccountButton = document.getElementById("confirm-delete-account");
+
+document.getElementById("delete-account-button").addEventListener("click", () => {
+  deleteAccountForm.reset();
+  deleteAccountStatus.textContent = "";
+  deleteAccountDialog.showModal();
+  deleteAccountPassword.focus();
+});
+
+document.getElementById("cancel-delete-account").addEventListener("click", () => {
+  deleteAccountDialog.close();
+});
+
+deleteAccountDialog.addEventListener("close", () => {
+  deleteAccountPassword.value = "";
+  deleteAccountConfirmation.value = "";
+});
+
+deleteAccountForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (deleteAccountConfirmation.value !== "DELETE") {
+    deleteAccountStatus.textContent = "Type DELETE exactly to confirm.";
+    deleteAccountConfirmation.focus();
+    return;
+  }
+
+  confirmDeleteAccountButton.disabled = true;
+  deleteAccountStatus.textContent = "Deleting your account…";
+  try {
+    const result = await requestJson("/api/auth/delete-account", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: deleteAccountPassword.value })
+    });
+    if (result.status !== "success") {
+      throw new Error("The server returned an unexpected response.");
+    }
+    window.location.replace("/login");
+  } catch (error) {
+    deleteAccountStatus.textContent = error.message;
+    deleteAccountPassword.value = "";
+    deleteAccountPassword.focus();
+  } finally {
+    confirmDeleteAccountButton.disabled = false;
+  }
+});
+
 void initializeDashboard();
 window.addEventListener("pagehide", () => {
   if (scannerRunning) {
@@ -2643,6 +2960,167 @@ window.addEventListener("pagehide", () => {
   }
 });
 
+</script>
+<script>
+(() => {
+  const tutorials = {
+    overview: [
+      { target: "#overview h1", title: "Your daily space",
+        text: "The Overview brings together your reflection, recent entries, and writing activity. Use Next and Back to explore, or skip the tutorial." },
+      { target: "#quickNote", title: "Write a reflection",
+        text: "Describe how you feel and what happened today. You can save the reflection after the tutorial." },
+      { target: "#overview .form-footer", title: "Save your words",
+        text: "Save reflection adds your entry to your account's journal. You can revisit it on the Mood journal page." },
+      { target: "#recentEntries", title: "Recent reflections",
+        text: "Your two most recent saved entries appear here. You can open the full journal to browse your entries." },
+      { target: "#overviewChart", title: "Your writing activity",
+        text: "The chart shows how many reflections you wrote on each of the last seven days." },
+      { target: ".nav button[onclick*=\"'journal'\"]", title: "Open your journal",
+        text: "Use the sidebar to write a longer entry or browse your saved reflections." },
+      { target: ".topbar-actions", title: "Help on every page",
+        text: "The Tutorial button opens page-specific guidance wherever you are. It won't start your camera, bracelet, or advisor." }
+    ],
+    journal: [
+      { target: "#journal h1", title: "Your mood journal",
+        text: "Use this page to write a reflection and revisit entries you've saved to your account." },
+      { target: "#journalText", title: "Write what is on your mind",
+        text: "Write about how you have been feeling. There is no required format or mood rating." },
+      { target: "#journal .form-footer", title: "Save an entry",
+        text: "Save entry stores your reflection with your account. You can return to it later from the timeline." },
+      { target: "#allEntries", title: "Your timeline",
+        text: "Browse your past reflections here. Deleting an entry asks for confirmation and cannot be undone." }
+    ],
+    scanner: [
+      { target: "#scanner h1", title: "Face preview",
+        text: "This page contains camera sessions and expression estimates. The tutorial does not switch on your camera or connect your bracelet." },
+      { target: "#scanner-video", title: "Camera preview",
+        text: "After you start a session and allow camera access, the live preview appears here. Camera access requires localhost or HTTPS." },
+      { target: "#scanner .scanner-controls", title: "Start and stop the camera",
+        text: "Start camera session requests camera access and sends frames for analysis. Stop camera session ends the capture." },
+      { target: "#scanDescription", title: "Read the result",
+        text: "Expression estimates and connection messages appear here. Expressions are only estimates and are not a diagnosis." },
+      { target: "#connect-bracelet", title: "Connect your bracelet",
+        text: "On a supported desktop browser over HTTPS, connect to the XIAO bracelet to send heart-rate readings to MoodPulse. The tutorial will not start the connection." },
+      { target: "#bracelet-status", title: "Bracelet status",
+        text: "Connection, syncing, and sensor messages appear here. A successful sync reports how many heart-rate readings were saved." }
+    ],
+    insights: [
+      { target: "#insights h1", title: "Your Insights",
+        text: "Explore your journal activity and available heart-rate and session summaries. These describe recorded data, not a diagnosis." },
+      { target: "#insights .stats", title: "Your writing totals",
+        text: "These totals show saved reflections, words written, and unique days with entries." },
+      { target: ".heart-card .hr-ranges", title: "Choose a heart-rate range",
+        text: "Select a time range to update the heart-rate chart and its reading checks. You can also choose a custom period." },
+      { target: "#hr-chart-wrap", title: "Heart rate over time",
+        text: "When bracelet readings are available, the chart shows their heart-rate values for the selected range." },
+      { target: "#trend-units", title: "Daily and weekly trends",
+        text: "Switch between daily and weekly summaries of recorded heart-rate data. Missing periods are shown as no data, not zero." },
+      { target: "#backend-insights", title: "Session summary",
+        text: "Face and sensor session information appears here when the backend has data available." },
+      { target: "#distribution", title: "Reflection lengths",
+        text: "This breakdown groups your reflections by length. The chart below it shows writing activity over the last seven days." }
+    ],
+    advisor: [
+      { target: "#advisor h1", title: "Pattern explorer",
+        text: "Explore observations based on your journal reflections and available heart-rate or expression data. They are not health advice or a diagnosis." },
+      { target: "#advisor .subtitle", title: "What this page explores",
+        text: "Choose a time range and review which recorded sources contribute to the observations. Results depend on data and backend availability." },
+      { target: "#advisor-frame", title: "Your advisor workspace",
+        text: "The controls and pattern responses appear in this embedded workspace. You can reopen this tutorial from the top bar at any time." }
+    ]
+  };
+
+  const tour = document.getElementById("moodpulse-tour");
+  const launch = document.getElementById("start-tour");
+  const card = tour.querySelector(".tour-card");
+  const highlight = tour.querySelector(".tour-highlight");
+  const next = document.getElementById("tour-next");
+  const back = document.getElementById("tour-back");
+  let steps = [];
+  let stepIndex = 0;
+  let previousScroll = { x: 0, y: 0 };
+  let currentTarget = null;
+
+  function positionTour() {
+    if (!tour.open || !currentTarget) return;
+
+    const box = currentTarget.getBoundingClientRect();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const left = Math.max(6, box.left - 5);
+    const top = Math.max(6, box.top - 5);
+    Object.assign(highlight.style, {
+      left: left + "px",
+      top: top + "px",
+      width: Math.max(0, Math.min(box.right + 5, width - 6) - left) + "px",
+      height: Math.max(0, Math.min(box.bottom + 5, height - 6) - top) + "px"
+    });
+
+    const cardHeight = card.offsetHeight;
+    const below = box.bottom + 16;
+    const above = box.top - cardHeight - 16;
+    const y = below + cardHeight <= height - 12
+      ? below
+      : above >= 12 ? above : height - cardHeight - 12;
+    const x = Math.max(12, Math.min(box.left, width - card.offsetWidth - 12));
+    card.style.left = x + "px";
+    card.style.top = Math.max(12, y) + "px";
+  }
+
+  function renderStep() {
+    const step = steps[stepIndex];
+    currentTarget = document.querySelector(step.target);
+    if (!currentTarget) {
+      throw new Error(`Tutorial target not found: ${step.target}`);
+    }
+
+    document.getElementById("tour-title").textContent = step.title;
+    document.getElementById("tour-description").textContent = step.text;
+    document.getElementById("tour-counter").textContent =
+      `Step ${stepIndex + 1} of ${steps.length}`;
+    const progress = document.getElementById("tour-progress");
+    progress.max = steps.length;
+    progress.value = stepIndex + 1;
+    back.disabled = stepIndex === 0;
+    next.textContent = stepIndex === steps.length - 1 ? "Finish ✓" : "Next →";
+    currentTarget.scrollIntoView({ block: "center", behavior: "auto" });
+    positionTour();
+    next.focus({ preventScroll: true });
+  }
+
+  launch.addEventListener("click", () => {
+    const activePage = document.querySelector(".page.active");
+    steps = tutorials[activePage?.id];
+    if (!steps) {
+      throw new Error(`Tutorial not configured for page: ${activePage?.id}`);
+    }
+
+    previousScroll = { x: window.scrollX, y: window.scrollY };
+    stepIndex = 0;
+    tour.showModal();
+    renderStep();
+  });
+  next.addEventListener("click", () => {
+    if (stepIndex === steps.length - 1) tour.close();
+    else {
+      stepIndex++;
+      renderStep();
+    }
+  });
+  back.addEventListener("click", () => {
+    if (stepIndex > 0) {
+      stepIndex--;
+      renderStep();
+    }
+  });
+  document.getElementById("tour-skip").addEventListener("click", () => tour.close());
+  tour.addEventListener("close", () => {
+    window.scrollTo(previousScroll.x, previousScroll.y);
+    launch.focus({ preventScroll: true });
+  });
+  window.addEventListener("resize", positionTour);
+  window.addEventListener("scroll", positionTour, { passive: true });
+})();
 </script>
 <script src="/bracelet.js"></script>
 
