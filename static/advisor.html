@@ -3,48 +3,194 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Wellbeing Advisor</title>
+    <title>MoodPulse | Pattern Explorer</title>
     <style>
-        body { font-family: 'Segoe UI', Arial, sans-serif; text-align: center; background: #1a1a24; color: #fff; padding: 20px; }
-        a { color: #00ff66; }
-        .dashboard { display: flex; justify-content: center; gap: 30px; margin-top: 20px; flex-wrap: wrap; align-items: flex-start; }
-        .card { background: #252538; padding: 20px; border-radius: 12px; width: 100%; max-width: 440px; box-sizing: border-box; text-align: left; box-shadow: 0 4px 15px rgba(0,0,0,0.3); }
-        .card h3 { margin-top: 0; border-bottom: 2px solid #444; padding-bottom: 10px; color: #00ff66; }
-        .stat-line { margin: 8px 0; font-size: 1.05rem; }
-        button { background: #1fa855; color: white; border: none; padding: 12px 22px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 1rem; margin-top: 15px; }
-        button:hover:not(:disabled) { background: #178a45; }
-        button.secondary { background: #555; }
-        button.secondary:hover:not(:disabled) { background: #444; }
-        button:disabled { opacity: 0.35; cursor: not-allowed; }
-        .actions { display: flex; flex-wrap: wrap; gap: 10px; }
-        .period-options { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
-        .period-options button { margin: 0; padding: 8px 12px; font-size: 0.9rem; }
-        .period-options button[aria-pressed="true"] { outline: 2px solid #baff75; outline-offset: 1px; }
-        .hint { color: #aaa; font-size: 0.9rem; margin-top: 10px; }
-        .badge { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: bold; background: #555; margin-bottom: 10px; }
-        .badge.llm { background: #1fa855; }
-        .pattern { background: #1f1f2e; border-left: 4px solid #00ff66; padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
+        :root {
+            --bg: #0b0e0c;
+            --card: #171e18;
+            --green: #baff75;
+            --text: #f1f7f0;
+            --muted: #a0afa1;
+            --border: #2c3a2e;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font-family: Inter, "Segoe UI", Arial, sans-serif;
+            font-size: 14px;
+        }
+
+        .page-shell {
+            max-width: 1180px;
+            margin: 0 auto;
+            padding: 24px;
+        }
+
+        .advisor-intro { margin-bottom: 20px; }
+        .advisor-title {
+            margin: 0 0 12px;
+            font-size: clamp(34px, 4.5vw, 48px);
+            letter-spacing: -1.5px;
+            line-height: 1.12;
+        }
+
+        .advisor-intro p { line-height: 1.7; }
+        .advisor-intro a { color: var(--green); font-weight: 600; text-decoration: none; }
+        .advisor-intro a:hover { text-decoration: underline; }
+        #advisor-back-link { margin: 0 0 10px; }
+        .hint { color: var(--muted); font-size: 13px; margin: 10px 0; }
+
+        .dashboard {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            align-items: start;
+            gap: 20px;
+        }
+
+        .card {
+            min-width: 0;
+            padding: 26px;
+            border: 1px solid var(--border);
+            border-radius: 21px;
+            background: linear-gradient(145deg, #1b261c, #141a15);
+        }
+
+        .card-label {
+            margin-bottom: 10px;
+            color: #809182;
+            font-size: 10px;
+            font-weight: bold;
+            letter-spacing: 1.7px;
+            text-transform: uppercase;
+        }
+
+        .card h2 { margin: 0 0 14px; font-size: 19px; letter-spacing: -.5px; }
+        .card h3 { margin: 22px 0 8px; font-size: 15px; }
+        .stat-line { margin: 8px 0; font-size: 14px; line-height: 1.55; }
+        .stat-line strong { color: var(--text); }
+
+        button, textarea { font: inherit; }
+        button {
+            padding: 12px 17px;
+            border: 1px solid var(--border);
+            border-radius: 11px;
+            background: #253527;
+            color: var(--text);
+            font-weight: 650;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        button:hover:not(:disabled) { transform: translateY(-2px); background: #334735; }
+        button:focus-visible, textarea:focus-visible {
+            outline: 2px solid var(--green);
+            outline-offset: 3px;
+        }
+
+        button.primary {
+            border-color: var(--green);
+            background: var(--green);
+            color: #102011;
+        }
+
+        button.primary:hover:not(:disabled) { background: #d0ffa1; }
+        button.secondary { background: transparent; color: var(--muted); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .actions, .period-options { display: flex; flex-wrap: wrap; gap: 8px; }
+        .actions { margin-top: 16px; }
+        .period-options { margin: 12px 0; }
+        .period-options button {
+            padding: 7px 14px;
+            border-radius: 999px;
+            background: transparent;
+            color: var(--muted);
+            font-size: 13px;
+            white-space: nowrap;
+        }
+
+        .period-options button[aria-pressed="true"] {
+            border-color: #4a5f4b;
+            background: #2a3a2b;
+            color: var(--text);
+        }
+
+        .badge {
+            display: inline-block;
+            margin-bottom: 10px;
+            padding: 5px 11px;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            background: #253527;
+            font-size: 12px;
+            font-weight: 650;
+        }
+
+        .badge.llm {
+            border-color: #3c593d;
+            background: #1d2b1e;
+            color: var(--green);
+        }
+
+        .pattern, .notice, .critical-flag {
+            margin: 12px 0;
+            padding: 12px 14px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: #151c16;
+            line-height: 1.6;
+        }
+
+        .pattern { border-left: 4px solid var(--green); }
         .pattern strong { display: block; margin-bottom: 4px; }
-        .notice { background: #4a3b12; border: 1px solid #c9a227; padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
-        .critical-flag { background: #4a2026; border: 1px solid #e76d7a; padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
-        .disclaimer { font-size: 0.85rem; color: #aaa; margin-top: 16px; }
-        .meta { font-size: 0.85rem; color: #aaa; }
-        .error { color: #ff6b78; }
-        textarea { box-sizing: border-box; width: 100%; min-height: 100px; margin-top: 10px; padding: 10px; border: 1px solid #555; border-radius: 6px; background: #1f1f2e; color: #fff; font: inherit; resize: vertical; }
+        .notice { border-color: #80662b; background: #2a2819; color: #f5d477; }
+        .critical-flag { border-color: #633d39; background: #2a1c1b; color: #ffb4a9; }
+        .disclaimer, .meta { color: var(--muted); font-size: 12px; line-height: 1.6; }
+        .disclaimer { margin-top: 16px; }
+        .error { color: #ff8a8a; }
+
+        textarea {
+            width: 100%;
+            min-height: 100px;
+            margin-top: 10px;
+            padding: 10px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: #151c16;
+            color: var(--text);
+            resize: vertical;
+        }
+
+        body.embedded .advisor-title,
+        body.embedded #advisor-back-link { display: none; }
+
+        @media (max-width: 700px) {
+            .page-shell { padding: 18px; }
+            .dashboard { grid-template-columns: 1fr; }
+            .card { padding: 20px; }
+        }
     </style>
 </head>
 <body>
 
-    <h1>Pattern explorer</h1>
-    <p id="advisor-back-link"><a href="/dashboard">&larr; Back to MoodPulse</a></p>
-    <p class="hint">
-        Observations describe the selected data only. They are not health advice or a diagnosis;
-        facial-expression labels do not establish how someone feels.
-    </p>
+    <main class="page-shell">
+        <header class="advisor-intro">
+            <h1 class="advisor-title">Pattern explorer</h1>
+            <p id="advisor-back-link"><a href="/dashboard">&larr; Back to MoodPulse</a></p>
+            <p class="hint">
+                Observations describe the selected data only. They are not health advice or a diagnosis;
+                facial-expression labels do not establish how someone feels.
+            </p>
+        </header>
 
-    <div class="dashboard">
+        <div class="dashboard">
         <div class="card">
-            <h3>Data for this period</h3>
+            <div class="card-label">ANALYSIS INPUTS</div>
+            <h2>Data for this period</h2>
             <div class="period-options" role="group" aria-label="Analysis time range">
                 <button type="button" data-minutes="1" aria-pressed="true">1 min</button>
                 <button type="button" data-minutes="15" aria-pressed="false">15 min</button>
@@ -53,20 +199,22 @@
             </div>
             <p class="hint" id="chosen-period" hidden></p>
             <div id="data-box">Loading...</div>
-            <h4>Your saved MoodPulse reflections</h4>
+            <h3>Your saved MoodPulse reflections</h3>
             <div id="journal-entries" class="meta">Loading saved reflections…</div>
             <div class="actions">
-                <button id="advice-btn" onclick="getAdvice()" disabled>Find patterns</button>
+                <button id="advice-btn" class="primary" onclick="getAdvice()" disabled>Find patterns</button>
                 <button id="reset-session-btn" class="secondary" onclick="resetSession()">Reset session data</button>
             </div>
             <div class="hint" id="hint"></div>
         </div>
 
         <div class="card">
-            <h3>Observed patterns</h3>
+            <div class="card-label">PATTERN RECOGNITION</div>
+            <h2>Observed patterns</h2>
             <div id="advice-box">Choose a period, then select “Find patterns”.</div>
         </div>
-    </div>
+        </div>
+    </main>
 
     <script>
         const MIN_SAMPLES = 20;
@@ -85,6 +233,7 @@
         const sleep = ms => new Promise(r => setTimeout(r, ms));
 
         if (window.self !== window.top) {
+            document.body.classList.add('embedded');
             document.getElementById('advisor-back-link').hidden = true;
         }
 
